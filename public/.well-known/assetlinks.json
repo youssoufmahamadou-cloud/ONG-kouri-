@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.ong_kouri.twa",
+      "sha256_cert_fingerprints": [
+        "AF:BD:50:91:70:1B:4C:BB:BC:B9:51:7F:32:7F:FD:BE:04:D3:C9:7D:C5:64:3F:94:A6:21:F8:77:59:0E:33:81"
+      ]
+    }
+  }
+]
