@@ -154,14 +154,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       provider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, provider);
     } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
       const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) {
+      if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
         setAuthError('Connexion annulée.');
-      } else if (msg.includes('network-request-failed')) {
+      } else if (
+        code === 'auth/network-request-failed' ||
+        msg.includes('network-request-failed')
+      ) {
         setAuthError('Connexion Internet requise pour se connecter.');
+      } else if (
+        code === 'auth/unauthorized-domain' ||
+        msg.includes('unauthorized-domain')
+      ) {
+        const host = window.location.hostname;
+        setAuthError(
+          `Ce domaine (${host}) n’est pas encore autorisé dans Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (
+        code === 'auth/popup-blocked' ||
+        msg.includes('popup-blocked')
+      ) {
+        setAuthError(
+          'La fenêtre Google a été bloquée par le navigateur. Autorisez les fenêtres contextuelles puis réessayez.'
+        );
       } else {
         setAuthError(
-          'La connexion n’a pas abouti. Autorisez les fenêtres contextuelles et réessayez.'
+          `La connexion n’a pas abouti (${code || 'erreur inconnue'}). Autorisez les fenêtres contextuelles et réessayez.`
         );
       }
     } finally {
