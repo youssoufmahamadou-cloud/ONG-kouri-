@@ -1,0 +1,6 @@
+{
+  "name": "ONG Kouri",
+  "description": "Application web installable (PWA) de l'Action pour le Développement et la Promotion de la Race Bovine Kouri (Diffa, Niger) : espace public, actions, candidatures gratuites et suivi de dossier.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

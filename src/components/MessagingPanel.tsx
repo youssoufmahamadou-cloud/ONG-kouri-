@@ -1,0 +1,858 @@
+import {
+  ArrowLeft,
+  Check,
+  CheckCheck,
+  Clock,
+  Image as ImageIcon,
+  Mic,
+  Paperclip,
+  Plus,
+  Send,
+  Square,
+  Users,
+  X,
+} from 'lucide-react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { blobToDataUrl, compressImageToDataUrl, MAX_INLINE_MEDIA_CHARS } from '../lib/mediaUtils';
+import {
+  createConversation,
+  fetchValidatedDirectory,
+  flushChatOutbox,
+  getQueuedMessagesForConversation,
+  markMessageAsRead,
+  sendChatMessage,
+  subscribeConversations,
+  subscribeMessages,
+} from '../lib/teamService';
+import { formatFileSize, isValidOptionalUrl } from '../lib/validation';
+import {
+  ChatMessageDoc,
+  ConversationDoc,
+  UtilisateurProfile,
+} from '../types';
+
+interface Props {
+  currentUser: UtilisateurProfile;
+}
+
+export function MessagingPanel({ currentUser }: Props) {
+  const [directory, setDirectory] = useState<UtilisateurProfile[]>([]);
+  const [conversations, setConversations] = useState<ConversationDoc[]>([]);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
+  const [queuedMessages, setQueuedMessages] = useState<ChatMessageDoc[]>([]);
+  const [text, setText] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [sending, setSending] = useState(false);
+
+  // Nouvelle discussion / groupe
+  const [showNewModal, setShowNewModal] = useState(false);
+  const [convKind, setConvKind] = useState<'privee' | 'groupe'>('privee');
+  const [groupTitle, setGroupTitle] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  // Partage de fichier (méta + lien optionnel)
+  const [showFileBox, setShowFileBox] = useState(false);
+  const [fileMeta, setFileMeta] = useState<{
+    name: string;
+    size: number;
+    mime: string;
+  } | null>(null);
+  const [fileLink, setFileLink] = useState('');
+
+  // Enregistrement vocal court (≤ 15 s)
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    fetchValidatedDirectory()
+      .then(setDirectory)
+      .catch(() => {
+        // Silencieux si hors ligne
+      });
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeConversations(
+      currentUser.uid,
+      (items) => setConversations(items),
+      (msg) => setErrorMsg(msg)
+    );
+    return unsub;
+  }, [currentUser.uid]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      flushChatOutbox().then((sent) => {
+        if (sent > 0 && activeConvId) {
+          setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+        }
+      });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [activeConvId]);
+
+  useEffect(() => {
+    if (!activeConvId) {
+      setMessages([]);
+      setQueuedMessages([]);
+      return;
+    }
+    setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+    const unsub = subscribeMessages(
+      activeConvId,
+      (items) => {
+        setMessages(items);
+        items.forEach((m) => {
+          if (
+            m.senderId !== currentUser.uid &&
+            !m.readBy.includes(currentUser.uid)
+          ) {
+            markMessageAsRead(activeConvId, m.id, currentUser.uid);
+          }
+        });
+      },
+      (msg) => setErrorMsg(msg)
+    );
+    return unsub;
+  }, [activeConvId, currentUser.uid]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, queuedMessages.length]);
+
+  const userMap = useMemo(() => {
+    const map = new Map<string, UtilisateurProfile>();
+    for (const u of directory) map.set(u.uid, u);
+    map.set(currentUser.uid, currentUser);
+    return map;
+  }, [directory, currentUser]);
+
+  const otherMembers = useMemo(
+    () => directory.filter((u) => u.uid !== currentUser.uid),
+    [directory, currentUser.uid]
+  );
+
+  const getConversationTitle = (conv: ConversationDoc): string => {
+    if (conv.kind === 'groupe' && conv.title) return conv.title;
+    const otherId = conv.participantIds.find((id) => id !== currentUser.uid);
+    if (otherId) {
+      const member = userMap.get(otherId);
+      if (member) return member.displayName;
+    }
+    return conv.title || 'Discussion privée';
+  };
+
+  const activeConv = conversations.find((c) => c.id === activeConvId) || null;
+  const displayedMessages = [...messages, ...queuedMessages];
+
+  const handleCreateConversation = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    if (selectedIds.length === 0) {
+      setErrorMsg('Sélectionnez au moins un collègue validé.');
+      return;
+    }
+    if (convKind === 'groupe' && groupTitle.trim().length < 2) {
+      setErrorMsg('Donnez un nom au groupe.');
+      return;
+    }
+    try {
+      const convId = await createConversation({
+        kind: convKind,
+        title: convKind === 'groupe' ? groupTitle : '',
+        participantIds:
+          convKind === 'privee' ? [selectedIds[0]] : selectedIds,
+        createdBy: currentUser.uid,
+      });
+      setShowNewModal(false);
+      setGroupTitle('');
+      setSelectedIds([]);
+      setActiveConvId(convId);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Impossible de créer la conversation.'
+      );
+    }
+  };
+
+  const handleSendText = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeConvId || !text.trim() || sending) return;
+    setErrorMsg('');
+    setSending(true);
+    try {
+      const res = await sendChatMessage({
+        conversationId: activeConvId,
+        senderId: currentUser.uid,
+        senderName: currentUser.displayName,
+        msgType: 'texte',
+        text: text.trim(),
+      });
+      setText('');
+      if (res.queued) {
+        setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+      }
+    } catch {
+      setErrorMsg('Erreur lors de l’envoi du message.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handlePhotoPick = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activeConvId) return;
+    setErrorMsg('');
+    setSending(true);
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      const res = await sendChatMessage({
+        conversationId: activeConvId,
+        senderId: currentUser.uid,
+        senderName: currentUser.displayName,
+        msgType: 'photo',
+        text: '',
+        attachmentName: file.name,
+        attachmentMime: compressed.mimeType,
+        attachmentSize: compressed.sizeBytes,
+        mediaData: compressed.dataUrl,
+      });
+      if (res.queued) {
+        setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Envoi de la photo impossible.'
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleSendFile = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeConvId || !fileMeta) return;
+    if (!isValidOptionalUrl(fileLink)) {
+      setErrorMsg('Le lien du document doit commencer par https:// ou http://');
+      return;
+    }
+    setSending(true);
+    try {
+      const res = await sendChatMessage({
+        conversationId: activeConvId,
+        senderId: currentUser.uid,
+        senderName: currentUser.displayName,
+        msgType: 'fichier',
+        text: text.trim(),
+        attachmentName: fileMeta.name,
+        attachmentMime: fileMeta.mime,
+        attachmentSize: fileMeta.size,
+        attachmentUrl: fileLink.trim(),
+      });
+      setFileMeta(null);
+      setFileLink('');
+      setText('');
+      setShowFileBox(false);
+      if (res.queued) {
+        setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+      }
+    } catch {
+      setErrorMsg('Impossible de partager ce fichier.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const stopRecording = () => {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    }
+    setRecording(false);
+  };
+
+  const startRecording = async () => {
+    if (!activeConvId) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setErrorMsg('L’enregistrement vocal n’est pas disponible sur ce navigateur.');
+      return;
+    }
+    setErrorMsg('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredTypes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+      ];
+      const mimeType = preferredTypes.find((t) =>
+        MediaRecorder.isTypeSupported(t)
+      );
+      const recorder = new MediaRecorder(
+        stream,
+        mimeType
+          ? { mimeType, audioBitsPerSecond: 16000 }
+          : { audioBitsPerSecond: 16000 }
+      );
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        const blob = new Blob(chunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        if (blob.size < 300) return;
+        try {
+          const dataUrl = await blobToDataUrl(blob);
+          if (dataUrl.length > MAX_INLINE_MEDIA_CHARS) {
+            setErrorMsg(
+              'Le message vocal est trop long. Enregistrez un message de 12 secondes maximum.'
+            );
+            return;
+          }
+          setSending(true);
+          const res = await sendChatMessage({
+            conversationId: activeConvId,
+            senderId: currentUser.uid,
+            senderName: currentUser.displayName,
+            msgType: 'vocal',
+            text: `Vocal (${Math.max(1, recordSeconds)} s)`,
+            attachmentName: 'message-vocal.webm',
+            attachmentMime: blob.type || 'audio/webm',
+            attachmentSize: blob.size,
+            mediaData: dataUrl,
+          });
+          if (res.queued) {
+            setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+          }
+        } catch {
+          setErrorMsg('Impossible d’envoyer le message vocal.');
+        } finally {
+          setSending(false);
+          setRecordSeconds(0);
+        }
+      };
+
+      recorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setRecordSeconds(0);
+      timerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => {
+          if (s >= 14) {
+            stopRecording();
+            return 15;
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch {
+      setErrorMsg('Accès au micro refusé. Autorisez le micro dans votre navigateur.');
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {errorMsg && (
+        <div
+          role="alert"
+          className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800 flex items-center justify-between gap-2"
+        >
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg('')}
+            aria-label="Fermer"
+            className="cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+        {/* Liste des conversations */}
+        <aside
+          className={`md:col-span-4 border border-[#dde2dd] rounded-2xl bg-white overflow-hidden ${
+            activeConv ? 'hidden md:block' : 'block'
+          }`}
+        >
+          <div className="p-4 border-b border-[#dde2dd] flex items-center justify-between gap-2 bg-[#f5f7f5]">
+            <h3 className="font-display text-sm font-bold text-[#141414]">
+              Conversations
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowNewModal(true)}
+              className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-[#257a1b] hover:bg-[#1a5c12] text-white text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Nouveau</span>
+            </button>
+          </div>
+
+          {conversations.length === 0 ? (
+            <div className="p-5 text-center space-y-2">
+              <p className="text-sm font-semibold text-[#141414]">
+                Aucune conversation
+              </p>
+              <p className="text-xs text-[#4b524c] leading-relaxed">
+                Démarrez une discussion privée ou un groupe avec les membres
+                validés de l’équipe.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#dde2dd]">
+              {conversations.map((conv) => {
+                const selected = conv.id === activeConvId;
+                const isUnread =
+                  conv.lastMessageSenderId !== '' &&
+                  conv.lastMessageSenderId !== currentUser.uid &&
+                  !selected;
+                return (
+                  <button
+                    key={conv.id}
+                    type="button"
+                    onClick={() => setActiveConvId(conv.id)}
+                    className={`w-full text-left p-4 transition cursor-pointer ${
+                      selected ? 'bg-[#eef7ec]' : 'hover:bg-[#f5f7f5]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-display text-sm font-bold text-[#141414] truncate flex items-center gap-1.5">
+                        {conv.kind === 'groupe' && (
+                          <Users
+                            className="w-3.5 h-3.5 text-[#257a1b] shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="truncate">
+                          {getConversationTitle(conv)}
+                        </span>
+                      </p>
+                      <span className="text-[11px] text-[#4b524c] tabular-nums shrink-0">
+                        {conv.lastMessageAtText}
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-1 text-xs truncate ${
+                        isUnread
+                          ? 'font-semibold text-[#141414]'
+                          : 'text-[#4b524c]'
+                      }`}
+                    >
+                      {conv.lastMessageText || 'Conversation créée'}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </aside>
+
+        {/* Fenêtre de chat */}
+        <section
+          className={`md:col-span-8 border border-[#dde2dd] rounded-2xl bg-white overflow-hidden flex flex-col min-h-[440px] max-h-[680px] ${
+            activeConv ? 'flex' : 'hidden md:flex'
+          }`}
+        >
+          {!activeConv ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+              <Users className="w-8 h-8 text-[#257a1b] mb-3" aria-hidden="true" />
+              <p className="font-display text-base font-bold text-[#141414]">
+                Messagerie d’équipe ONG Kouri
+              </p>
+              <p className="mt-1 text-sm text-[#4b524c] max-w-sm">
+                Choisissez une conversation à gauche ou cliquez sur « Nouveau »
+                pour échanger par texte, photo compressée, fichier ou vocal.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="p-3.5 border-b border-[#dde2dd] bg-[#f5f7f5] flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveConvId(null)}
+                  aria-label="Retour aux conversations"
+                  className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-white cursor-pointer"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm sm:text-base font-bold text-[#141414] truncate">
+                    {getConversationTitle(activeConv)}
+                  </h3>
+                  <p className="text-xs text-[#4b524c] truncate">
+                    {activeConv.kind === 'groupe'
+                      ? `${activeConv.participantIds.length} participants`
+                      : 'Discussion privée'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Fil des messages */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#fafafa]">
+                {displayedMessages.length === 0 ? (
+                  <p className="text-center text-xs text-[#4b524c] py-8">
+                    Aucun message pour le moment. Écrivez le premier message !
+                  </p>
+                ) : (
+                  displayedMessages.map((m) => {
+                    const isMine = m.senderId === currentUser.uid;
+                    const readByOthers = m.readBy.some(
+                      (id) => id !== m.senderId
+                    );
+                    return (
+                      <div
+                        key={m.id}
+                        className={`flex flex-col ${
+                          isMine ? 'items-end' : 'items-start'
+                        }`}
+                      >
+                        <div
+                          className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 text-sm space-y-1.5 ${
+                            isMine
+                              ? 'bg-[#257a1b] text-white'
+                              : 'bg-white border border-[#dde2dd] text-[#141414]'
+                          }`}
+                        >
+                          {!isMine && activeConv.kind === 'groupe' && (
+                            <p className="text-[11px] font-bold text-[#257a1b]">
+                              {m.senderName}
+                            </p>
+                          )}
+
+                          {m.msgType === 'photo' && m.mediaData && (
+                            <img
+                              src={m.mediaData}
+                              alt={m.attachmentName || 'Photo partagée'}
+                              className="rounded-xl max-h-60 object-cover bg-white"
+                            />
+                          )}
+
+                          {m.msgType === 'vocal' && m.mediaData && (
+                            <audio
+                              controls
+                              src={m.mediaData}
+                              className="max-w-full h-9"
+                            />
+                          )}
+
+                          {m.msgType === 'fichier' && (
+                            <div
+                              className={`p-2.5 rounded-xl text-xs ${
+                                isMine ? 'bg-white/15' : 'bg-[#f5f7f5]'
+                              }`}
+                            >
+                              <p className="font-semibold break-all">
+                                {m.attachmentName}
+                              </p>
+                              <p className="opacity-80">
+                                {formatFileSize(m.attachmentSize)}
+                              </p>
+                              {m.attachmentUrl && (
+                                <a
+                                  href={m.attachmentUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="underline font-semibold inline-block mt-1"
+                                >
+                                  Ouvrir le lien
+                                </a>
+                              )}
+                            </div>
+                          )}
+
+                          {m.text && (
+                            <p className="leading-relaxed whitespace-pre-line break-words">
+                              {m.text}
+                            </p>
+                          )}
+
+                          <div
+                            className={`flex items-center justify-end gap-1 text-[10px] tabular-nums ${
+                              isMine ? 'text-white/80' : 'text-[#4b524c]'
+                            }`}
+                          >
+                            <span>{m.createdAtTime}</span>
+                            {isMine &&
+                              (m.pending ? (
+                                <Clock
+                                  className="w-3 h-3"
+                                  aria-label="En attente"
+                                />
+                              ) : readByOthers ? (
+                                <CheckCheck
+                                  className="w-3.5 h-3.5"
+                                  aria-label="Lu"
+                                />
+                              ) : (
+                                <Check
+                                  className="w-3.5 h-3.5"
+                                  aria-label="Envoyé"
+                                />
+                              ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* Zone d'ajout fichier (optionnelle) */}
+              {showFileBox && (
+                <form
+                  onSubmit={handleSendFile}
+                  className="p-3 border-t border-[#dde2dd] bg-[#eef7ec] space-y-2"
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold text-[#141414]">
+                    <span>Partager un fichier (max 5 Mo)</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowFileBox(false)}
+                      className="cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <input
+                    type="file"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      if (f.size > 5 * 1024 * 1024) {
+                        setErrorMsg('Le fichier dépasse 5 Mo.');
+                        return;
+                      }
+                      setFileMeta({ name: f.name, size: f.size, mime: f.type });
+                    }}
+                    className="text-xs block w-full"
+                  />
+                  <input
+                    type="url"
+                    value={fileLink}
+                    onChange={(e) => setFileLink(e.target.value)}
+                    placeholder="Lien Drive/cloud vers le fichier (facultatif)"
+                    className="w-full min-h-[38px] px-3 rounded-lg border border-[#c7cec7] bg-white text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!fileMeta || sending}
+                    className="min-h-[36px] px-4 rounded-lg bg-[#257a1b] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    Envoyer les infos du fichier
+                  </button>
+                </form>
+              )}
+
+              {/* Barre de saisie */}
+              <form
+                onSubmit={handleSendText}
+                className="p-3 border-t border-[#dde2dd] bg-white flex items-center gap-2"
+              >
+                <label
+                  title="Envoyer une photo (compressée automatiquement)"
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border border-[#dde2dd] text-[#141414] hover:bg-[#f5f7f5] cursor-pointer shrink-0"
+                >
+                  <ImageIcon className="w-4 h-4" aria-hidden="true" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoPick}
+                    className="sr-only"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setShowFileBox((v) => !v)}
+                  title="Partager un fichier"
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border border-[#dde2dd] text-[#141414] hover:bg-[#f5f7f5] cursor-pointer shrink-0"
+                >
+                  <Paperclip className="w-4 h-4" aria-hidden="true" />
+                </button>
+
+                {recording ? (
+                  <button
+                    type="button"
+                    onClick={stopRecording}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl bg-red-600 text-white text-xs font-semibold cursor-pointer shrink-0 tabular-nums"
+                  >
+                    <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{recordSeconds}s / 15s</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={startRecording}
+                    title="Enregistrer un message vocal (15 s max)"
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border border-[#dde2dd] text-[#141414] hover:bg-[#f5f7f5] cursor-pointer shrink-0"
+                  >
+                    <Mic className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+
+                <input
+                  type="text"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  maxLength={2000}
+                  placeholder="Écrire un message…"
+                  className="flex-1 min-h-[42px] px-3.5 rounded-xl border border-[#c7cec7] focus:border-[#257a1b] text-sm min-w-0"
+                />
+
+                <button
+                  type="submit"
+                  disabled={!text.trim() || sending}
+                  aria-label="Envoyer"
+                  className="min-w-[42px] min-h-[42px] flex items-center justify-center rounded-xl bg-[#257a1b] hover:bg-[#1a5c12] text-white cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <Send className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </form>
+            </>
+          )}
+        </section>
+      </div>
+
+      {/* Modale Nouvelle conversation / groupe */}
+      {showNewModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowNewModal(false)}
+        >
+          <form
+            onSubmit={handleCreateConversation}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl p-6 space-y-4 max-h-[85vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-[#141414]">
+                Nouvelle discussion
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowNewModal(false)}
+                className="p-1 text-[#4b524c] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#f5f7f5] rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setConvKind('privee');
+                  setSelectedIds((prev) => prev.slice(0, 1));
+                }}
+                className={`min-h-[40px] rounded-lg text-sm font-semibold cursor-pointer ${
+                  convKind === 'privee'
+                    ? 'bg-white text-[#257a1b] shadow-sm'
+                    : 'text-[#4b524c]'
+                }`}
+              >
+                Privée
+              </button>
+              <button
+                type="button"
+                onClick={() => setConvKind('groupe')}
+                className={`min-h-[40px] rounded-lg text-sm font-semibold cursor-pointer ${
+                  convKind === 'groupe'
+                    ? 'bg-white text-[#257a1b] shadow-sm'
+                    : 'text-[#4b524c]'
+                }`}
+              >
+                Groupe
+              </button>
+            </div>
+
+            {convKind === 'groupe' && (
+              <input
+                type="text"
+                required
+                value={groupTitle}
+                onChange={(e) => setGroupTitle(e.target.value)}
+                placeholder="Nom du groupe (ex. : Équipe terrain Diffa)"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c7cec7] text-sm"
+              />
+            )}
+
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-[#4b524c]">
+                Membres validés ({otherMembers.length})
+              </p>
+              {otherMembers.length === 0 ? (
+                <p className="p-3 rounded-xl bg-[#f5f7f5] text-xs text-[#4b524c]">
+                  Aucun autre membre validé pour le moment. L’administrateur
+                  doit d’abord valider les comptes dans l’onglet Administration.
+                </p>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {otherMembers.map((m) => {
+                    const checked = selectedIds.includes(m.uid);
+                    return (
+                      <label
+                        key={m.uid}
+                        className="flex items-center gap-3 p-3 rounded-xl border border-[#dde2dd] hover:bg-[#f5f7f5] cursor-pointer"
+                      >
+                        <input
+                          type={convKind === 'privee' ? 'radio' : 'checkbox'}
+                          checked={checked}
+                          onChange={() => {
+                            if (convKind === 'privee') {
+                              setSelectedIds([m.uid]);
+                            } else {
+                              setSelectedIds((prev) =>
+                                prev.includes(m.uid)
+                                  ? prev.filter((id) => id !== m.uid)
+                                  : [...prev, m.uid]
+                              );
+                            }
+                          }}
+                          className="accent-[#257a1b] w-4 h-4"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#141414] truncate">
+                            {m.displayName}
+                          </p>
+                          <p className="text-xs text-[#4b524c] truncate">
+                            {m.position || m.email}
+                          </p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={selectedIds.length === 0}
+              className="w-full min-h-[46px] rounded-xl bg-[#257a1b] hover:bg-[#1a5c12] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              Ouvrir la discussion
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

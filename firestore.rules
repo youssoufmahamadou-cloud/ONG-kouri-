@@ -1,0 +1,659 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Filet de sécurité global : tout est refusé par défaut
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Fonctions utilitaires globales ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTrackingCode(code) {
+      return code is string && code.size() == 14 && code.matches('^KR-[0-9]{4}-[A-Z0-9]{6}$');
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && (
+          request.auth.token.email == 'youssoufmahamadou@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidatedMember() {
+      return isVerifiedUser()
+        && (
+          isAdmin()
+          || (
+            exists(/databases/$(database)/documents/utilisateurs/$(request.auth.uid))
+            && get(/databases/$(database)/documents/utilisateurs/$(request.auth.uid)).data.status == 'valide'
+          )
+        );
+    }
+
+    function isValidRole(role) {
+      return role in ['membre', 'charge_programme', 'admin'];
+    }
+
+    function isValidAccountStatus(s) {
+      return s in ['en_attente', 'valide', 'desactive'];
+    }
+
+    function isValidDomain(domain) {
+      return domain in [
+        'securite_alimentaire',
+        'developpement_socio_economique',
+        'moyens_subsistance',
+        'protection',
+        'general'
+      ];
+    }
+
+    function isValidCandidatureType(t) {
+      return t in ['emploi', 'stage', 'benevolat'];
+    }
+
+    function isValidCandidatureStatus(s) {
+      return s in ['recue', 'en_etude', 'retenue', 'non_retenue'];
+    }
+
+    function isValidOptionalUrl(u, maxLen) {
+      return u is string
+        && u.size() <= maxLen
+        && (u.size() == 0 || u.matches('^https?://.+'));
+    }
+
+    function isValidMediaData(m) {
+      return m is string
+        && m.size() <= 260000
+        && (
+          m.size() == 0
+          || m.matches('^data:image/(jpeg|png|webp);base64,.+')
+          || m.matches('^data:audio/(webm|mp4|ogg|mpeg).*')
+        );
+    }
+
+    function isValidImageData(m) {
+      return m is string
+        && m.size() <= 260000
+        && (
+          m.size() == 0
+          || m.matches('^data:image/(jpeg|png|webp);base64,.+')
+        );
+    }
+
+    function isValidSmallImageData(m) {
+      return m is string
+        && m.size() > 0
+        && m.size() <= 200000
+        && m.matches('^data:image/(jpeg|png|webp);base64,.+');
+    }
+
+    function isValidGalleryImages(list) {
+      return list is list
+        && list.size() <= 3
+        && (list.size() < 1 || isValidSmallImageData(list[0]))
+        && (list.size() < 2 || isValidSmallImageData(list[1]))
+        && (list.size() < 3 || isValidSmallImageData(list[2]));
+    }
+
+    function isValidFileSize(size) {
+      return size is number && size >= 0 && size <= 5242880;
+    }
+
+    function isValidFileChunk(data) {
+      return data.keys().hasAll(['slot', 'fileName', 'mimeType', 'chunkIndex', 'totalChunks', 'data', 'createdAt'])
+        && data.keys().hasOnly(['slot', 'fileName', 'mimeType', 'chunkIndex', 'totalChunks', 'data', 'createdAt'])
+        && data.slot in ['cv', 'letter', 'diploma', 'certificates']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 15
+        && data.totalChunks is number && data.totalChunks >= 1 && data.totalChunks <= 16
+        && data.chunkIndex < data.totalChunks
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 520000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUtilisateur(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'firstName', 'lastName',
+          'phone', 'position', 'location', 'role', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'firstName', 'lastName',
+          'phone', 'position', 'location', 'role', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 120
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 100
+        && data.firstName is string && data.firstName.size() <= 80
+        && data.lastName is string && data.lastName.size() <= 80
+        && data.phone is string && data.phone.size() <= 30
+        && data.position is string && data.position.size() <= 100
+        && data.location is string && data.location.size() <= 100
+        && isValidRole(data.role)
+        && isValidAccountStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvitation(data) {
+      return data.keys().hasAll(['email', 'fullName', 'role', 'position', 'phone', 'location', 'note', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'fullName', 'role', 'position', 'phone', 'location', 'note', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && isValidRole(data.role)
+        && data.position is string && data.position.size() <= 100
+        && data.phone is string && data.phone.size() <= 30
+        && data.location is string && data.location.size() <= 100
+        && data.note is string && data.note.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll([
+          'kind', 'title', 'participantIds', 'createdBy',
+          'lastMessageText', 'lastMessageType', 'lastMessageSenderId',
+          'lastMessageAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'kind', 'title', 'participantIds', 'createdBy',
+          'lastMessageText', 'lastMessageType', 'lastMessageSenderId',
+          'lastMessageAt', 'createdAt', 'updatedAt'
+        ])
+        && data.kind in ['privee', 'groupe']
+        && data.title is string && data.title.size() <= 120
+        && data.participantIds is list
+        && data.participantIds.size() >= 2
+        && data.participantIds.size() <= 50
+        && data.participantIds[0] is string
+        && isValidId(data.createdBy)
+        && data.lastMessageText is string && data.lastMessageText.size() <= 240
+        && data.lastMessageType in ['texte', 'photo', 'fichier', 'vocal', 'aucun']
+        && data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128
+        && data.lastMessageAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll([
+          'conversationId', 'senderId', 'senderName', 'msgType',
+          'text', 'attachmentName', 'attachmentMime', 'attachmentSize',
+          'attachmentUrl', 'mediaData', 'readBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'conversationId', 'senderId', 'senderName', 'msgType',
+          'text', 'attachmentName', 'attachmentMime', 'attachmentSize',
+          'attachmentUrl', 'mediaData', 'readBy', 'createdAt'
+        ])
+        && isValidId(data.conversationId)
+        && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100
+        && data.msgType in ['texte', 'photo', 'fichier', 'vocal']
+        && data.text is string && data.text.size() <= 2000
+        && data.attachmentName is string && data.attachmentName.size() <= 180
+        && data.attachmentMime is string && data.attachmentMime.size() <= 120
+        && isValidFileSize(data.attachmentSize)
+        && isValidOptionalUrl(data.attachmentUrl, 400)
+        && isValidMediaData(data.mediaData)
+        && data.readBy is list && data.readBy.size() >= 1 && data.readBy.size() <= 50
+        && data.readBy[0] is string
+        && data.createdAt is timestamp;
+    }
+
+    function isValidContenuPublic(data) {
+      return data.keys().hasAll(['category', 'title', 'summary', 'domain', 'published', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['category', 'title', 'summary', 'body', 'domain', 'dateLabel', 'imageUrl', 'imageData', 'galleryImages', 'location', 'published', 'createdAt', 'updatedAt'])
+        && data.category in ['realisation', 'photo', 'actualite']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.summary is string && data.summary.size() <= 1000
+        && (!('body' in data) || (data.body is string && data.body.size() <= 4000))
+        && isValidDomain(data.domain)
+        && (!('dateLabel' in data) || (data.dateLabel is string && data.dateLabel.size() <= 60))
+        && (!('imageUrl' in data) || isValidOptionalUrl(data.imageUrl, 500))
+        && (!('imageData' in data) || isValidImageData(data.imageData))
+        && (!('galleryImages' in data) || isValidGalleryImages(data.galleryImages))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 120))
+        && data.published is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOffreEmploi(data) {
+      return data.keys().hasAll(['title', 'description', 'location', 'deadline', 'type', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'description', 'location', 'deadline', 'type', 'imageData', 'active', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 4000
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 120
+        && data.deadline is string && data.deadline.size() >= 4 && data.deadline.size() <= 40
+        && isValidCandidatureType(data.type)
+        && (!('imageData' in data) || isValidImageData(data.imageData))
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCandidature(data) {
+      return data.keys().hasAll([
+          'trackingCode', 'isSpontaneous', 'offerId', 'offerTitle',
+          'lastName', 'firstName', 'phone', 'email', 'location',
+          'type', 'message', 'cvFileName', 'cvFileSize', 'cvMimeType',
+          'letterFileName', 'letterFileSize', 'letterMimeType', 'fileLink',
+          'consentement', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'trackingCode', 'isSpontaneous', 'offerId', 'offerTitle',
+          'lastName', 'firstName', 'phone', 'email', 'location',
+          'type', 'message', 'cvFileName', 'cvFileSize', 'cvMimeType',
+          'letterFileName', 'letterFileSize', 'letterMimeType',
+          'diplomaFileName', 'diplomaFileSize', 'diplomaMimeType',
+          'certificatesFileName', 'certificatesFileSize', 'certificatesMimeType',
+          'fileLink', 'consentement', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidTrackingCode(data.trackingCode)
+        && data.isSpontaneous is bool
+        && data.offerId is string && data.offerId.size() <= 128
+        && data.offerTitle is string && data.offerTitle.size() <= 140
+        && data.lastName is string && data.lastName.size() >= 2 && data.lastName.size() <= 80
+        && data.firstName is string && data.firstName.size() >= 2 && data.firstName.size() <= 80
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 30
+        && data.email is string && data.email.size() <= 120
+        && data.location is string && data.location.size() >= 2 && data.location.size() <= 120
+        && isValidCandidatureType(data.type)
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 2000
+        && data.cvFileName is string && data.cvFileName.size() <= 180
+        && isValidFileSize(data.cvFileSize)
+        && data.cvMimeType is string && data.cvMimeType.size() <= 120
+        && data.letterFileName is string && data.letterFileName.size() <= 180
+        && isValidFileSize(data.letterFileSize)
+        && data.letterMimeType is string && data.letterMimeType.size() <= 120
+        && (!('diplomaFileName' in data) || (data.diplomaFileName is string && data.diplomaFileName.size() <= 180))
+        && (!('diplomaFileSize' in data) || isValidFileSize(data.diplomaFileSize))
+        && (!('diplomaMimeType' in data) || (data.diplomaMimeType is string && data.diplomaMimeType.size() <= 120))
+        && (!('certificatesFileName' in data) || (data.certificatesFileName is string && data.certificatesFileName.size() <= 180))
+        && (!('certificatesFileSize' in data) || isValidFileSize(data.certificatesFileSize))
+        && (!('certificatesMimeType' in data) || (data.certificatesMimeType is string && data.certificatesMimeType.size() <= 120))
+        && isValidOptionalUrl(data.fileLink, 400)
+        && data.consentement is bool
+        && isValidCandidatureStatus(data.status)
+        && data.adminNote is string && data.adminNote.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSuivi(data) {
+      return data.keys().hasAll(['trackingCode', 'status', 'type', 'offerTitle', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['trackingCode', 'status', 'type', 'offerTitle', 'createdAt', 'updatedAt'])
+        && isValidTrackingCode(data.trackingCode)
+        && isValidCandidatureStatus(data.status)
+        && isValidCandidatureType(data.type)
+        && data.offerTitle is string && data.offerTitle.size() <= 140
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['fullName', 'contactInfo', 'subject', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['fullName', 'contactInfo', 'subject', 'message', 'read', 'createdAt'])
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.contactInfo is string && data.contactInfo.size() >= 5 && data.contactInfo.size() <= 120
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 140
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 2000
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidParametreLogo(data) {
+      return data.keys().hasAll(['logoData', 'updatedAt'])
+        && data.keys().hasOnly(['logoData', 'updatedAt'])
+        && isValidMediaData(data.logoData)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParametreAPropos(data) {
+      return data.keys().hasAll([
+          'historique', 'organigramme', 'agrement',
+          'partenaires', 'zonesIntervention', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'historique', 'organigramme', 'agrement',
+          'partenaires', 'zonesIntervention', 'updatedAt'
+        ])
+        && data.historique is string && data.historique.size() <= 3000
+        && data.organigramme is string && data.organigramme.size() <= 2000
+        && data.agrement is string && data.agrement.size() <= 500
+        && data.partenaires is string && data.partenaires.size() <= 1500
+        && data.zonesIntervention is string && data.zonesIntervention.size() <= 1500
+        && data.updatedAt is timestamp;
+    }
+
+    function isOptionalStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidParametreTextes(data) {
+      return data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly([
+          'shortName', 'fullName', 'slogan', 'status', 'createdAt', 'updatedAtLabel',
+          'headquarters', 'phoneDisplay', 'email', 'websiteUrl', 'facebookUrl', 'addressNote',
+          'homeEyebrow', 'homeBtnDiscover', 'homeBtnApply', 'homeBtnContact',
+          'homeStat1Label', 'homeStat2Label', 'homeStat3Label',
+          'homeMissionTitle', 'homeActionsLink',
+          'homeCtaBadge', 'homeCtaTitle', 'homeCtaText', 'homeCtaButton',
+          'aboutEyebrow', 'aboutVisionTitle', 'vision', 'aboutMissionTitle', 'mission',
+          'aboutObjectivesTitle', 'objectivesText', 'aboutValuesTitle', 'valuesText',
+          'actionsEyebrow', 'actionsTitle', 'actionsDomainsTitle',
+          'domain1Title', 'domain1Summary', 'domain2Title', 'domain2Summary',
+          'domain3Title', 'domain3Summary', 'domain4Title', 'domain4Summary',
+          'candEyebrow', 'candTitle', 'candIntro',
+          'contactEyebrow', 'contactTitle', 'contactIntro', 'contactLinksTitle', 'contactFormTitle',
+          'footerContactTitle', 'footerAccessTitle', 'footerWebsiteLabel', 'footerFacebookLabel',
+          'updatedAt'
+        ])
+        && data.updatedAt is timestamp
+        && isOptionalStr(data, 'shortName', 60)
+        && isOptionalStr(data, 'fullName', 200)
+        && isOptionalStr(data, 'slogan', 160)
+        && isOptionalStr(data, 'status', 180)
+        && isOptionalStr(data, 'createdAt', 80)
+        && isOptionalStr(data, 'updatedAtLabel', 80)
+        && isOptionalStr(data, 'headquarters', 120)
+        && isOptionalStr(data, 'phoneDisplay', 40)
+        && isOptionalStr(data, 'email', 120)
+        && (!('websiteUrl' in data) || isValidOptionalUrl(data.websiteUrl, 300))
+        && (!('facebookUrl' in data) || isValidOptionalUrl(data.facebookUrl, 300))
+        && isOptionalStr(data, 'addressNote', 200)
+        && isOptionalStr(data, 'homeEyebrow', 120)
+        && isOptionalStr(data, 'homeBtnDiscover', 60)
+        && isOptionalStr(data, 'homeBtnApply', 60)
+        && isOptionalStr(data, 'homeBtnContact', 60)
+        && isOptionalStr(data, 'homeStat1Label', 60)
+        && isOptionalStr(data, 'homeStat2Label', 60)
+        && isOptionalStr(data, 'homeStat3Label', 60)
+        && isOptionalStr(data, 'homeMissionTitle', 100)
+        && isOptionalStr(data, 'homeActionsLink', 80)
+        && isOptionalStr(data, 'homeCtaBadge', 120)
+        && isOptionalStr(data, 'homeCtaTitle', 160)
+        && isOptionalStr(data, 'homeCtaText', 600)
+        && isOptionalStr(data, 'homeCtaButton', 60)
+        && isOptionalStr(data, 'aboutEyebrow', 100)
+        && isOptionalStr(data, 'aboutVisionTitle', 80)
+        && isOptionalStr(data, 'vision', 800)
+        && isOptionalStr(data, 'aboutMissionTitle', 80)
+        && isOptionalStr(data, 'mission', 800)
+        && isOptionalStr(data, 'aboutObjectivesTitle', 80)
+        && isOptionalStr(data, 'objectivesText', 2000)
+        && isOptionalStr(data, 'aboutValuesTitle', 80)
+        && isOptionalStr(data, 'valuesText', 2500)
+        && isOptionalStr(data, 'actionsEyebrow', 80)
+        && isOptionalStr(data, 'actionsTitle', 160)
+        && isOptionalStr(data, 'actionsDomainsTitle', 100)
+        && isOptionalStr(data, 'domain1Title', 100)
+        && isOptionalStr(data, 'domain1Summary', 400)
+        && isOptionalStr(data, 'domain2Title', 100)
+        && isOptionalStr(data, 'domain2Summary', 400)
+        && isOptionalStr(data, 'domain3Title', 100)
+        && isOptionalStr(data, 'domain3Summary', 400)
+        && isOptionalStr(data, 'domain4Title', 100)
+        && isOptionalStr(data, 'domain4Summary', 400)
+        && isOptionalStr(data, 'candEyebrow', 120)
+        && isOptionalStr(data, 'candTitle', 100)
+        && isOptionalStr(data, 'candIntro', 500)
+        && isOptionalStr(data, 'contactEyebrow', 80)
+        && isOptionalStr(data, 'contactTitle', 100)
+        && isOptionalStr(data, 'contactIntro', 400)
+        && isOptionalStr(data, 'contactLinksTitle', 80)
+        && isOptionalStr(data, 'contactFormTitle', 100)
+        && isOptionalStr(data, 'footerContactTitle', 80)
+        && isOptionalStr(data, 'footerAccessTitle', 80)
+        && isOptionalStr(data, 'footerWebsiteLabel', 80)
+        && isOptionalStr(data, 'footerFacebookLabel', 80);
+    }
+
+    // --- /parametres_publics/{settingId} ---
+    match /parametres_publics/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create, update: if isValidId(settingId)
+        && isAdmin()
+        && incoming().updatedAt == request.time
+        && (
+          (settingId == 'logo' && isValidParametreLogo(incoming()))
+          || (settingId == 'a_propos' && isValidParametreAPropos(incoming()))
+          || (settingId == 'textes_site' && isValidParametreTextes(incoming()))
+        );
+      allow delete: if isValidId(settingId)
+        && settingId in ['logo', 'a_propos', 'textes_site']
+        && isAdmin();
+    }
+
+    // --- /admins/{userId} ---
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isValidAdminRecord(incoming()) && isAdmin() && incoming().uid == userId && incoming().createdAt == request.time;
+      allow update: if isValidId(userId) && isValidAdminRecord(incoming()) && isAdmin() && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- /utilisateurs/{userId} ---
+    match /utilisateurs/{userId} {
+      allow get: if isValidId(userId) && (
+        (isSignedIn() && request.auth.uid == userId)
+        || isAdmin()
+        || (isValidatedMember() && existing().status == 'valide')
+      );
+      allow list: if isAdmin() || (isValidatedMember() && existing().status == 'valide');
+      allow create: if isValidId(userId)
+        && isValidUtilisateur(incoming())
+        && isVerifiedUser()
+        && incoming().uid == userId
+        && request.auth.uid == userId
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'membre' && incoming().status == 'en_attente')
+          || (request.auth.token.email == 'youssoufmahamadou@gmail.com' && incoming().role == 'admin' && incoming().status == 'valide')
+        );
+      allow update: if isValidId(userId)
+        && isValidUtilisateur(incoming())
+        && isVerifiedUser()
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'firstName', 'lastName', 'phone', 'position', 'location', 'updatedAt']))
+          || (request.auth.uid == userId && incoming().role == existing().role && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'firstName', 'lastName', 'phone', 'position', 'location', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- /invitations/{inviteId} ---
+    match /invitations/{inviteId} {
+      allow get: if isValidId(inviteId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(inviteId) && isValidInvitation(incoming()) && isAdmin() && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId) && isValidInvitation(incoming()) && isAdmin() && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    // --- /conversations/{conversationId} ---
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && isValidatedMember() && (request.auth.uid in existing().participantIds || isAdmin());
+      allow list: if isValidatedMember() && (request.auth.uid in existing().participantIds);
+      allow create: if isValidId(conversationId)
+        && isValidConversation(incoming())
+        && isValidatedMember()
+        && incoming().createdBy == request.auth.uid
+        && request.auth.uid in incoming().participantIds
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(conversationId)
+        && isValidConversation(incoming())
+        && isValidatedMember()
+        && (request.auth.uid in existing().participantIds)
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt'])
+          || ((existing().createdBy == request.auth.uid || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'participantIds', 'updatedAt']))
+        );
+      allow delete: if isValidId(conversationId) && isAdmin();
+
+      // --- /conversations/{conversationId}/messages/{messageId} ---
+      match /messages/{messageId} {
+        allow get: if isValidId(conversationId) && isValidId(messageId) && isValidatedMember()
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow list: if isValidId(conversationId) && isValidatedMember()
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow create: if isValidId(conversationId) && isValidId(messageId)
+          && isValidMessage(incoming())
+          && isValidatedMember()
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds
+          && incoming().conversationId == conversationId
+          && incoming().senderId == request.auth.uid
+          && request.auth.uid in incoming().readBy
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(conversationId) && isValidId(messageId)
+          && isValidMessage(incoming())
+          && isValidatedMember()
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds
+          && incoming().conversationId == existing().conversationId
+          && incoming().senderId == existing().senderId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['readBy']);
+        allow delete: if isValidId(conversationId) && isValidId(messageId) && isAdmin();
+      }
+    }
+
+    // --- /contenus_publics/{contentId} ---
+    match /contenus_publics/{contentId} {
+      allow get: if isValidId(contentId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isValidId(contentId) && isValidContenuPublic(incoming()) && isAdmin() && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(contentId) && isValidContenuPublic(incoming()) && isAdmin() && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(contentId) && isAdmin();
+    }
+
+    // --- /offres_emploi/{offerId} ---
+    match /offres_emploi/{offerId} {
+      allow get: if isValidId(offerId) && (existing().active == true || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(offerId) && isValidOffreEmploi(incoming()) && isAdmin() && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(offerId) && isValidOffreEmploi(incoming()) && isAdmin() && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(offerId) && isAdmin();
+    }
+
+    // --- /candidatures/{applicationId} (PII strictement isolées) ---
+    match /candidatures/{applicationId} {
+      allow get: if isValidId(applicationId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(applicationId)
+        && isValidCandidature(incoming())
+        && incoming().status == 'recue'
+        && incoming().consentement == true
+        && incoming().adminNote == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().isSpontaneous == true || (incoming().offerId.size() > 0 && exists(/databases/$(database)/documents/offres_emploi/$(incoming().offerId))))
+        && existsAfter(/databases/$(database)/documents/suivi_candidatures/$(incoming().trackingCode));
+      allow update: if isValidId(applicationId)
+        && isValidCandidature(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().trackingCode == existing().trackingCode
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isValidId(applicationId) && isAdmin();
+
+      // --- /candidatures/{applicationId}/fichiers/{chunkId} (pièces jointes réservées à l'admin) ---
+      match /fichiers/{chunkId} {
+        allow get: if isValidId(applicationId) && isValidId(chunkId) && isAdmin();
+        allow list: if isValidId(applicationId) && isAdmin();
+        allow create: if isValidId(applicationId)
+          && isValidId(chunkId)
+          && isValidFileChunk(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/candidatures/$(applicationId))
+          && request.time < get(/databases/$(database)/documents/candidatures/$(applicationId)).data.createdAt + duration.value(10, 'm');
+        allow update: if false;
+        allow delete: if isValidId(applicationId) && isValidId(chunkId) && isAdmin();
+      }
+    }
+
+    // --- /suivi_candidatures/{trackingCode} (aucune donnée personnelle) ---
+    match /suivi_candidatures/{trackingCode} {
+      allow get: if isValidTrackingCode(trackingCode);
+      allow list: if isAdmin();
+      allow create: if isValidTrackingCode(trackingCode)
+        && isValidSuivi(incoming())
+        && incoming().trackingCode == trackingCode
+        && incoming().status == 'recue'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidTrackingCode(trackingCode)
+        && isValidSuivi(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().trackingCode == existing().trackingCode
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidTrackingCode(trackingCode) && isAdmin();
+    }
+
+    // --- /messages_contact/{messageId} (PII strictement isolées) ---
+    match /messages_contact/{messageId} {
+      allow get: if isValidId(messageId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && isAdmin()
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+  }
+}

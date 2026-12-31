@@ -1,0 +1,418 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Liste de contrôle des administrateurs vérifiés de l'ONG Kouri.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Utilisateur": {
+      "title": "Utilisateur",
+      "description": "Compte et profil d'un membre de l'équipe ONG Kouri (validé par l'administrateur avant tout accès).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "firstName": { "type": "string", "maxLength": 80 },
+        "lastName": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "position": { "type": "string", "maxLength": 100 },
+        "location": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["membre", "charge_programme", "admin"] },
+        "status": { "type": "string", "enum": ["en_attente", "valide", "desactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "firstName",
+        "lastName",
+        "phone",
+        "position",
+        "location",
+        "role",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InvitationMembre": {
+      "title": "InvitationMembre",
+      "description": "Liste de pré-inscription des membres invités par l'administrateur.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["membre", "charge_programme", "admin"] },
+        "position": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "location": { "type": "string", "maxLength": 100 },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "fullName", "role", "position", "phone", "location", "note", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Conversation privée ou de groupe entre membres validés de l'équipe.",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["privee", "groupe"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "participantIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lastMessageText": { "type": "string", "maxLength": 240 },
+        "lastMessageType": { "type": "string", "enum": ["texte", "photo", "fichier", "vocal", "aucun"] },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "kind",
+        "title",
+        "participantIds",
+        "createdBy",
+        "lastMessageText",
+        "lastMessageType",
+        "lastMessageSenderId",
+        "lastMessageAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Message individuel (texte, photo compressée, fichier méta ou vocal court) avec suivi lu/envoyé.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "msgType": { "type": "string", "enum": ["texte", "photo", "fichier", "vocal"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "attachmentName": { "type": "string", "maxLength": 180 },
+        "attachmentMime": { "type": "string", "maxLength": 120 },
+        "attachmentSize": { "type": "number" },
+        "attachmentUrl": { "type": "string", "maxLength": 400 },
+        "mediaData": { "type": "string", "maxLength": 260000 },
+        "readBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "conversationId",
+        "senderId",
+        "senderName",
+        "msgType",
+        "text",
+        "attachmentName",
+        "attachmentMime",
+        "attachmentSize",
+        "attachmentUrl",
+        "mediaData",
+        "readBy",
+        "createdAt"
+      ]
+    },
+    "ContenuPublic": {
+      "title": "ContenuPublic",
+      "description": "Réalisations, photos de la galerie et actualités publiées sur l'espace public.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["realisation", "photo", "actualite"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "body": { "type": "string", "maxLength": 4000 },
+        "domain": {
+          "type": "string",
+          "enum": [
+            "securite_alimentaire",
+            "developpement_socio_economique",
+            "moyens_subsistance",
+            "protection",
+            "general"
+          ]
+        },
+        "dateLabel": { "type": "string", "maxLength": 60 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "imageData": { "type": "string", "maxLength": 260000 },
+        "galleryImages": { "type": "array", "maxItems": 3 },
+        "location": { "type": "string", "maxLength": 120 },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "title", "summary", "domain", "published", "createdAt", "updatedAt"]
+    },
+    "OffreEmploi": {
+      "title": "OffreEmploi",
+      "description": "Offres d'emploi, de stage ou de bénévolat publiées par l'administrateur.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "deadline": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "type": { "type": "string", "enum": ["emploi", "stage", "benevolat"] },
+        "imageData": { "type": "string", "maxLength": 260000 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "location", "deadline", "type", "active", "createdAt", "updatedAt"]
+    },
+    "Candidature": {
+      "title": "Candidature",
+      "description": "Dossier de candidature complet (données personnelles isolées, accès administrateur uniquement).",
+      "type": "object",
+      "properties": {
+        "trackingCode": { "type": "string", "pattern": "^KR-[0-9]{4}-[A-Z0-9]{6}$", "maxLength": 16 },
+        "isSpontaneous": { "type": "boolean" },
+        "offerId": { "type": "string", "maxLength": 128 },
+        "offerTitle": { "type": "string", "maxLength": 140 },
+        "lastName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "firstName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "type": { "type": "string", "enum": ["emploi", "stage", "benevolat"] },
+        "message": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "cvFileName": { "type": "string", "maxLength": 180 },
+        "cvFileSize": { "type": "number" },
+        "cvMimeType": { "type": "string", "maxLength": 120 },
+        "letterFileName": { "type": "string", "maxLength": 180 },
+        "letterFileSize": { "type": "number" },
+        "letterMimeType": { "type": "string", "maxLength": 120 },
+        "diplomaFileName": { "type": "string", "maxLength": 180 },
+        "diplomaFileSize": { "type": "number" },
+        "diplomaMimeType": { "type": "string", "maxLength": 120 },
+        "certificatesFileName": { "type": "string", "maxLength": 180 },
+        "certificatesFileSize": { "type": "number" },
+        "certificatesMimeType": { "type": "string", "maxLength": 120 },
+        "fileLink": { "type": "string", "maxLength": 400 },
+        "consentement": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["recue", "en_etude", "retenue", "non_retenue"] },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "trackingCode",
+        "isSpontaneous",
+        "offerId",
+        "offerTitle",
+        "lastName",
+        "firstName",
+        "phone",
+        "email",
+        "location",
+        "type",
+        "message",
+        "cvFileName",
+        "cvFileSize",
+        "cvMimeType",
+        "letterFileName",
+        "letterFileSize",
+        "letterMimeType",
+        "fileLink",
+        "consentement",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SuiviCandidature": {
+      "title": "SuiviCandidature",
+      "description": "Projection anonyme du statut d'une candidature accessible uniquement via son code de suivi exact.",
+      "type": "object",
+      "properties": {
+        "trackingCode": { "type": "string", "pattern": "^KR-[0-9]{4}-[A-Z0-9]{6}$", "maxLength": 16 },
+        "status": { "type": "string", "enum": ["recue", "en_etude", "retenue", "non_retenue"] },
+        "type": { "type": "string", "enum": ["emploi", "stage", "benevolat"] },
+        "offerTitle": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackingCode", "status", "type", "offerTitle", "createdAt", "updatedAt"]
+    },
+    "CandidatureFichierChunk": {
+      "title": "CandidatureFichierChunk",
+      "description": "Segment encodé d'une pièce jointe de candidature (CV, lettre, diplôme, attestations), réservé exclusivement à l'administrateur.",
+      "type": "object",
+      "properties": {
+        "slot": { "type": "string", "enum": ["cv", "letter", "diploma", "certificates"] },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "chunkIndex": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 520000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slot", "fileName", "mimeType", "chunkIndex", "totalChunks", "data", "createdAt"]
+    },
+    "ParametreLogo": {
+      "title": "ParametreLogo",
+      "description": "Logo personnalisé de l'organisation modifiable par l'administrateur.",
+      "type": "object",
+      "properties": {
+        "logoData": { "type": "string", "maxLength": 260000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logoData", "updatedAt"]
+    },
+    "ParametreAPropos": {
+      "title": "ParametreAPropos",
+      "description": "Informations complémentaires facultatives de la page À propos, visibles publiquement uniquement lorsqu'elles sont renseignées.",
+      "type": "object",
+      "properties": {
+        "historique": { "type": "string", "maxLength": 3000 },
+        "organigramme": { "type": "string", "maxLength": 2000 },
+        "agrement": { "type": "string", "maxLength": 500 },
+        "partenaires": { "type": "string", "maxLength": 1500 },
+        "zonesIntervention": { "type": "string", "maxLength": 1500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["historique", "organigramme", "agrement", "partenaires", "zonesIntervention", "updatedAt"]
+    },
+    "ParametreTextes": {
+      "title": "ParametreTextes",
+      "description": "Textes personnalisables de l'application (identite, accueil, a propos, actions, candidatures, contact, pied de page) modifies par l'administrateur.",
+      "type": "object",
+      "properties": {
+        "shortName": { "type": "string", "maxLength": 60 },
+        "fullName": { "type": "string", "maxLength": 200 },
+        "slogan": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "maxLength": 80 },
+        "updatedAtLabel": { "type": "string", "maxLength": 80 },
+        "headquarters": { "type": "string", "maxLength": 120 },
+        "phoneDisplay": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 120 },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "facebookUrl": { "type": "string", "maxLength": 300 },
+        "addressNote": { "type": "string", "maxLength": 200 },
+        "homeEyebrow": { "type": "string", "maxLength": 120 },
+        "homeBtnDiscover": { "type": "string", "maxLength": 60 },
+        "homeBtnApply": { "type": "string", "maxLength": 60 },
+        "homeBtnContact": { "type": "string", "maxLength": 60 },
+        "homeStat1Label": { "type": "string", "maxLength": 60 },
+        "homeStat2Label": { "type": "string", "maxLength": 60 },
+        "homeStat3Label": { "type": "string", "maxLength": 60 },
+        "homeMissionTitle": { "type": "string", "maxLength": 100 },
+        "homeActionsLink": { "type": "string", "maxLength": 80 },
+        "homeCtaBadge": { "type": "string", "maxLength": 120 },
+        "homeCtaTitle": { "type": "string", "maxLength": 160 },
+        "homeCtaText": { "type": "string", "maxLength": 600 },
+        "homeCtaButton": { "type": "string", "maxLength": 60 },
+        "aboutEyebrow": { "type": "string", "maxLength": 100 },
+        "aboutVisionTitle": { "type": "string", "maxLength": 80 },
+        "vision": { "type": "string", "maxLength": 800 },
+        "aboutMissionTitle": { "type": "string", "maxLength": 80 },
+        "mission": { "type": "string", "maxLength": 800 },
+        "aboutObjectivesTitle": { "type": "string", "maxLength": 80 },
+        "objectivesText": { "type": "string", "maxLength": 2000 },
+        "aboutValuesTitle": { "type": "string", "maxLength": 80 },
+        "valuesText": { "type": "string", "maxLength": 2500 },
+        "actionsEyebrow": { "type": "string", "maxLength": 80 },
+        "actionsTitle": { "type": "string", "maxLength": 160 },
+        "actionsDomainsTitle": { "type": "string", "maxLength": 100 },
+        "domain1Title": { "type": "string", "maxLength": 100 },
+        "domain1Summary": { "type": "string", "maxLength": 400 },
+        "domain2Title": { "type": "string", "maxLength": 100 },
+        "domain2Summary": { "type": "string", "maxLength": 400 },
+        "domain3Title": { "type": "string", "maxLength": 100 },
+        "domain3Summary": { "type": "string", "maxLength": 400 },
+        "domain4Title": { "type": "string", "maxLength": 100 },
+        "domain4Summary": { "type": "string", "maxLength": 400 },
+        "candEyebrow": { "type": "string", "maxLength": 120 },
+        "candTitle": { "type": "string", "maxLength": 100 },
+        "candIntro": { "type": "string", "maxLength": 500 },
+        "contactEyebrow": { "type": "string", "maxLength": 80 },
+        "contactTitle": { "type": "string", "maxLength": 100 },
+        "contactIntro": { "type": "string", "maxLength": 400 },
+        "contactLinksTitle": { "type": "string", "maxLength": 80 },
+        "contactFormTitle": { "type": "string", "maxLength": 100 },
+        "footerContactTitle": { "type": "string", "maxLength": 80 },
+        "footerAccessTitle": { "type": "string", "maxLength": 80 },
+        "footerWebsiteLabel": { "type": "string", "maxLength": 80 },
+        "footerFacebookLabel": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updatedAt"]
+    },
+    "MessageContact": {
+      "title": "MessageContact",
+      "description": "Messages envoyés depuis le formulaire de contact public (accès administrateur uniquement).",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactInfo": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "contactInfo", "subject", "message", "read", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrateurs habilités à gérer les données privées et les publications."
+    },
+    "/utilisateurs/{userId}": {
+      "schema": { "$ref": "#/entities/Utilisateur" },
+      "description": "Comptes et profils de l'équipe ONG Kouri."
+    },
+    "/invitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/InvitationMembre" },
+      "description": "Liste interne des membres pré-inscrits par l'administrateur."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Conversations privées et de groupe de l'équipe validée."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages échangés au sein d'une conversation d'équipe."
+    },
+    "/contenus_publics/{contentId}": {
+      "schema": { "$ref": "#/entities/ContenuPublic" },
+      "description": "Contenus publics modifiables (réalisations, galerie, actualités)."
+    },
+    "/offres_emploi/{offerId}": {
+      "schema": { "$ref": "#/entities/OffreEmploi" },
+      "description": "Offres d'emploi, de stage et de bénévolat publiées par l'ONG Kouri."
+    },
+    "/candidatures/{applicationId}": {
+      "schema": { "$ref": "#/entities/Candidature" },
+      "description": "Dossiers personnels des candidats (strictement réservés à l'administrateur)."
+    },
+    "/candidatures/{applicationId}/fichiers/{chunkId}": {
+      "schema": { "$ref": "#/entities/CandidatureFichierChunk" },
+      "description": "Pièces jointes chiffrées en segments base64, lecture et suppression réservées à l'administrateur."
+    },
+    "/suivi_candidatures/{trackingCode}": {
+      "schema": { "$ref": "#/entities/SuiviCandidature" },
+      "description": "Suivi public anonyme consultable uniquement avec le code exact du dossier."
+    },
+    "/messages_contact/{messageId}": {
+      "schema": { "$ref": "#/entities/MessageContact" },
+      "description": "Messages du formulaire de contact public (strictement réservés à l'administrateur)."
+    },
+    "/parametres_publics/{settingId}": {
+      "schema": { "$ref": "#/entities/ParametreLogo" },
+      "description": "Paramètres publics (logo et informations complémentaires facultatives de la page À propos) modifiables uniquement par l'administrateur."
+    }
+  }
+}
