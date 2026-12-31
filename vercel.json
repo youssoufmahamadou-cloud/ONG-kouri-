@@ -30,6 +30,23 @@
           "value": "no-cache"
         }
       ]
+    },
+    {
+      "source": "/ONG-Kouri.apk",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/vnd.android.package-archive"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"ONG-Kouri.apk\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300"
+        }
+      ]
     }
   ],
   "rewrites": [
@@ -40,6 +57,10 @@
     {
       "source": "/manifest.webmanifest",
       "destination": "/manifest.webmanifest"
+    },
+    {
+      "source": "/ONG-Kouri.apk",
+      "destination": "/ONG-Kouri.apk"
     },
     {
       "source": "/((?!api/|\\.well-known/|assets/|.*\\..*).*)",

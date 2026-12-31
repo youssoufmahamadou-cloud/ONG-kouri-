@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Download, Share2, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+
+const APK_URL = '/ONG-Kouri.apk';
 
 interface Props {
   variant?: 'primary' | 'secondary' | 'compact';
@@ -9,12 +11,46 @@ interface Props {
 export function PWAInstallButton({ variant = 'secondary' }: Props) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+  const [apkAvailable, setApkAvailable] = useState(false);
+  const [apkStarted, setApkStarted] = useState(false);
+
+  useEffect(() => {
+    if (isInstalled || isIOS || !navigator.onLine) return;
+    let active = true;
+    fetch(APK_URL, { method: 'HEAD' })
+      .then((res) => {
+        if (!active) return;
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        setApkAvailable(res.ok && !ct.includes('text/html'));
+      })
+      .catch(() => {
+        if (active) setApkAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isInstalled, isIOS]);
 
   if (isInstalled) {
     return null;
   }
 
+  const triggerApkDownload = () => {
+    const a = document.createElement('a');
+    a.href = APK_URL;
+    a.download = 'ONG-Kouri.apk';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setApkStarted(true);
+    setShowGuide(true);
+  };
+
   const handleClick = async () => {
+    if (!isIOS && apkAvailable) {
+      triggerApkDownload();
+      return;
+    }
     if (isInstallable) {
       await install();
     } else {
@@ -29,11 +65,14 @@ export function PWAInstallButton({ variant = 'secondary' }: Props) {
         ? 'inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-lg border border-[#dde2dd] bg-white hover:bg-[#f5f7f5] text-[#141414] font-semibold text-xs transition whitespace-nowrap shrink-0 cursor-pointer'
         : 'inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl border border-[#141414] bg-white hover:bg-[#f5f7f5] text-[#141414] font-semibold text-sm transition whitespace-nowrap shrink-0 cursor-pointer';
 
+  const buttonLabel =
+    !isIOS && apkAvailable ? 'Télécharger l’appli (.apk)' : 'Installer l’appli';
+
   return (
     <>
       <button type="button" onClick={handleClick} className={buttonClasses}>
         <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-        <span>Installer l’appli</span>
+        <span>{buttonLabel}</span>
       </button>
 
       {showGuide && (
@@ -59,10 +98,14 @@ export function PWAInstallButton({ variant = 'secondary' }: Props) {
                     id="install-guide-title"
                     className="font-display text-lg font-bold text-[#141414]"
                   >
-                    Installer sur téléphone
+                    {apkStarted
+                      ? 'Téléchargement lancé'
+                      : 'Installer sur téléphone'}
                   </h2>
                   <p className="text-xs text-[#4b524c]">
-                    Accès rapide, même avec une faible connexion
+                    {apkStarted
+                      ? 'Fichier Android officiel ONG Kouri'
+                      : 'Accès rapide, même avec une faible connexion'}
                   </p>
                 </div>
               </div>
@@ -107,6 +150,46 @@ export function PWAInstallButton({ variant = 'secondary' }: Props) {
                   </span>
                 </li>
               </ol>
+            ) : apkStarted ? (
+              <div className="mt-5 space-y-4">
+                <ol className="space-y-3 text-sm text-[#141414] leading-relaxed">
+                  <li className="flex items-start gap-3">
+                    <span className="font-display font-bold text-[#257a1b] shrink-0">
+                      1.
+                    </span>
+                    <span>
+                      Une fois le téléchargement terminé, ouvrez le fichier{' '}
+                      <strong>ONG-Kouri.apk</strong>.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-3">
+                    <span className="font-display font-bold text-[#257a1b] shrink-0">
+                      2.
+                    </span>
+                    <span>
+                      Si Android le demande, autorisez l’installation depuis
+                      votre navigateur.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-3">
+                    <span className="font-display font-bold text-[#257a1b] shrink-0">
+                      3.
+                    </span>
+                    <span>
+                      Appuyez sur <strong>Installer</strong> : l’application{' '}
+                      <strong>ONG Kouri</strong> apparaît sur votre téléphone.
+                    </span>
+                  </li>
+                </ol>
+                <a
+                  href={APK_URL}
+                  download="ONG-Kouri.apk"
+                  className="inline-flex items-center justify-center gap-2 w-full min-h-[44px] rounded-xl border border-[#257a1b] bg-[#eef7ec] text-[#1a5c12] font-semibold text-sm hover:bg-[#dfeedc] transition"
+                >
+                  <Download className="w-4 h-4" aria-hidden="true" />
+                  <span>Relancer le téléchargement (.apk)</span>
+                </a>
+              </div>
             ) : (
               <ol className="mt-5 space-y-3 text-sm text-[#141414] leading-relaxed">
                 <li className="flex items-start gap-3">
