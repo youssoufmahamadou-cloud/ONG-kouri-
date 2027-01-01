@@ -1,4 +1,6 @@
 import {
+  Bell,
+  BellOff,
   Camera,
   FolderOpen,
   Newspaper,
@@ -8,6 +10,7 @@ import {
   Wheat,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useNotifications } from '../context/NotificationContext';
 import { useSiteContent } from '../context/SiteContentContext';
 import { fetchPublishedContenus } from '../lib/firestoreService';
 import { ContenuCategory, ContenuPublic, DOMAIN_LABELS } from '../types';
@@ -18,10 +21,25 @@ const DOMAIN_ICONS = [Wheat, Users, Sprout, ShieldCheck];
 
 export function ActionsPage() {
   const { texts, domains } = useSiteContent();
+  const {
+    supported: notifSupported,
+    enabled: notifEnabled,
+    permission: notifPermission,
+    enableNotifications,
+    disableNotifications,
+  } = useNotifications();
   const [tab, setTab] = useState<TabFilter>('tout');
   const [items, setItems] = useState<ContenuPublic[]>([]);
   const [loading, setLoading] = useState(true);
   const [fromCache, setFromCache] = useState(false);
+
+  const handleToggleAlerts = () => {
+    if (notifEnabled) {
+      disableNotifications();
+    } else {
+      void enableNotifications();
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -55,17 +73,49 @@ export function ActionsPage() {
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 md:py-12 space-y-8">
-      <div>
-        <p className="text-xs font-semibold text-[#257a1b]">
-          {texts.actionsEyebrow}
-        </p>
-        <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-[#141414]">
-          {texts.actionsTitle}
-        </h1>
-        {fromCache && (
-          <p className="mt-2 text-xs text-[#4b524c]">
-            Affichage des dernières données enregistrées sur ce téléphone.
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold text-[#257a1b]">
+            {texts.actionsEyebrow}
           </p>
+          <h1 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-[#141414]">
+            {texts.actionsTitle}
+          </h1>
+          {fromCache && (
+            <p className="mt-2 text-xs text-[#4b524c]">
+              Affichage des dernières données enregistrées sur ce téléphone.
+            </p>
+          )}
+        </div>
+        {notifSupported && (
+          <div className="flex flex-col sm:items-end gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleAlerts}
+              className={`min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer ${
+                notifEnabled
+                  ? 'bg-[#eef7ec] text-[#257a1b] border border-[#cde5c8] hover:bg-[#e1f1de]'
+                  : 'bg-[#f5f7f5] text-[#141414] border border-[#dde2dd] hover:bg-[#e8ece8]'
+              }`}
+            >
+              {notifEnabled ? (
+                <>
+                  <Bell className="w-4 h-4" aria-hidden="true" />
+                  <span>Alertes actives</span>
+                </>
+              ) : (
+                <>
+                  <BellOff className="w-4 h-4" aria-hidden="true" />
+                  <span>Activer les alertes</span>
+                </>
+              )}
+            </button>
+            {notifPermission === 'denied' && (
+              <p className="text-[11px] text-[#a33b2e] max-w-[240px] sm:text-right">
+                Notifications bloquées dans les réglages du navigateur ou du téléphone.
+              </p>
+            )}
+          </div>
         )}
       </div>
 

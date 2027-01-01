@@ -93,6 +93,15 @@ service cloud.firestore {
         );
     }
 
+    function isValidChatMediaData(m) {
+      return m is string
+        && (
+          m.size() == 0
+          || (m.size() <= 260000 && m.matches('^data:image/(jpeg|png|webp);base64,.+'))
+          || (m.size() <= 700000 && m.matches('^data:audio/(webm|mp4|ogg|mpeg).*'))
+        );
+    }
+
     function isValidImageData(m) {
       return m is string
         && m.size() <= 260000
@@ -227,7 +236,7 @@ service cloud.firestore {
         && data.attachmentMime is string && data.attachmentMime.size() <= 120
         && isValidFileSize(data.attachmentSize)
         && isValidOptionalUrl(data.attachmentUrl, 400)
-        && isValidMediaData(data.mediaData)
+        && isValidChatMediaData(data.mediaData)
         && data.readBy is list && data.readBy.size() >= 1 && data.readBy.size() <= 50
         && data.readBy[0] is string
         && data.createdAt is timestamp;

@@ -104,7 +104,7 @@
         "attachmentMime": { "type": "string", "maxLength": 120 },
         "attachmentSize": { "type": "number" },
         "attachmentUrl": { "type": "string", "maxLength": 400 },
-        "mediaData": { "type": "string", "maxLength": 260000 },
+        "mediaData": { "type": "string", "maxLength": 700000 },
         "readBy": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" }
       },

@@ -918,7 +918,7 @@ async function writeChatMessageBatch(msg: QueuedChatMessage): Promise<void> {
     attachmentMime: msg.attachmentMime.slice(0, 120),
     attachmentSize: Math.min(Math.max(0, msg.attachmentSize), 5242880),
     attachmentUrl: msg.attachmentUrl.slice(0, 400),
-    mediaData: msg.mediaData.slice(0, 260000),
+    mediaData: msg.mediaData.slice(0, msg.msgType === 'vocal' ? 680000 : 260000),
     readBy: [msg.senderId],
     createdAt: serverTimestamp(),
   });

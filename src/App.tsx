@@ -5,6 +5,7 @@ import { Navbar } from './components/Navbar';
 import { OfflineBanner } from './components/OfflineBanner';
 import { AuthProvider } from './context/AuthContext';
 import { BrandingProvider } from './context/BrandingContext';
+import { NotificationProvider } from './context/NotificationContext';
 import { SiteContentProvider } from './context/SiteContentContext';
 import { testConnection } from './lib/firebase';
 import { AboutPage } from './pages/AboutPage';
@@ -28,21 +29,23 @@ function MainApp() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#141414]">
-      <Navbar route={route} onNavigate={handleNavigate} />
-      <OfflineBanner />
+    <NotificationProvider onNavigate={handleNavigate}>
+      <div className="min-h-screen flex flex-col bg-white text-[#141414]">
+        <Navbar route={route} onNavigate={handleNavigate} />
+        <OfflineBanner />
 
-      <main className="flex-1">
-        {route === 'accueil' && <HomePage onNavigate={handleNavigate} />}
-        {route === 'apropos' && <AboutPage />}
-        {route === 'actions' && <ActionsPage />}
-        {route === 'candidatures' && <CandidaturesPage />}
-        {route === 'contact' && <ContactPage />}
-        {route === 'equipe' && <TeamPage />}
-      </main>
+        <main className="flex-1">
+          {route === 'accueil' && <HomePage onNavigate={handleNavigate} />}
+          {route === 'apropos' && <AboutPage />}
+          {route === 'actions' && <ActionsPage />}
+          {route === 'candidatures' && <CandidaturesPage />}
+          {route === 'contact' && <ContactPage />}
+          {route === 'equipe' && <TeamPage />}
+        </main>
 
-      <Footer onNavigate={handleNavigate} />
-    </div>
+        <Footer onNavigate={handleNavigate} />
+      </div>
+    </NotificationProvider>
   );
 }
 

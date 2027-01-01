@@ -1,5 +1,6 @@
 export const MAX_INLINE_MEDIA_CHARS = 250000;
 export const MAX_GALLERY_PHOTO_CHARS = 180000;
+export const MAX_VOICE_MEDIA_CHARS = 680000;
 
 export async function compressImageToDataUrl(
   file: File,

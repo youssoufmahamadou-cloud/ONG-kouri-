@@ -1,10 +1,14 @@
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   Check,
   CheckCheck,
   Clock,
   Image as ImageIcon,
+  Maximize2,
   Mic,
+  Minimize2,
   Paperclip,
   Plus,
   Send,
@@ -13,7 +17,12 @@ import {
   X,
 } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { blobToDataUrl, compressImageToDataUrl, MAX_INLINE_MEDIA_CHARS } from '../lib/mediaUtils';
+import { useNotifications } from '../context/NotificationContext';
+import {
+  blobToDataUrl,
+  compressImageToDataUrl,
+  MAX_VOICE_MEDIA_CHARS,
+} from '../lib/mediaUtils';
 import {
   createConversation,
   fetchValidatedDirectory,
@@ -35,10 +44,27 @@ interface Props {
   currentUser: UtilisateurProfile;
 }
 
+const MAX_VOICE_SECONDS = 120;
+
+function formatDuration(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+}
+
 export function MessagingPanel({ currentUser }: Props) {
+  const {
+    supported: notifSupported,
+    permission: notifPermission,
+    enabled: notifEnabled,
+    enableNotifications,
+    disableNotifications,
+  } = useNotifications();
   const [directory, setDirectory] = useState<UtilisateurProfile[]>([]);
   const [conversations, setConversations] = useState<ConversationDoc[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<ChatMessageDoc[]>([]);
   const [text, setText] = useState('');
@@ -60,9 +86,11 @@ export function MessagingPanel({ currentUser }: Props) {
   } | null>(null);
   const [fileLink, setFileLink] = useState('');
 
-  // Enregistrement vocal court (≤ 15 s)
+  // Enregistrement vocal (≤ 2 min)
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const recordSecondsRef = useRef(0);
+  const cancelRecordingRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
@@ -125,6 +153,20 @@ export function MessagingPanel({ currentUser }: Props) {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, queuedMessages.length]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullscreen]);
 
   const userMap = useMemo(() => {
     const map = new Map<string, UtilisateurProfile>();
@@ -272,7 +314,8 @@ export function MessagingPanel({ currentUser }: Props) {
     }
   };
 
-  const stopRecording = () => {
+  const stopRecording = (cancel = false) => {
+    cancelRecordingRef.current = cancel;
     if (timerRef.current) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
@@ -281,6 +324,24 @@ export function MessagingPanel({ currentUser }: Props) {
       recorderRef.current.stop();
     }
     setRecording(false);
+  };
+
+  const handleToggleNotifications = async () => {
+    setErrorMsg('');
+    if (notifEnabled) {
+      disableNotifications();
+      return;
+    }
+    const res = await enableNotifications();
+    if (res === 'denied') {
+      setErrorMsg(
+        'Les notifications sont bloquées dans les paramètres de votre navigateur ou téléphone.'
+      );
+    } else if (res === 'unsupported') {
+      setErrorMsg(
+        'Les alertes système ne sont pas disponibles sur cet appareil (les bannières dans l’application restent actives).'
+      );
+    }
   };
 
   const startRecording = async () => {
@@ -307,31 +368,46 @@ export function MessagingPanel({ currentUser }: Props) {
           : { audioBitsPerSecond: 16000 }
       );
       chunksRef.current = [];
+      cancelRecordingRef.current = false;
+      recordSecondsRef.current = 0;
+
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onstop = async () => {
         stream.getTracks().forEach((tr) => tr.stop());
+        if (cancelRecordingRef.current) {
+          chunksRef.current = [];
+          recordSecondsRef.current = 0;
+          setRecordSeconds(0);
+          return;
+        }
+        const elapsed = Math.max(1, recordSecondsRef.current);
         const blob = new Blob(chunksRef.current, {
           type: recorder.mimeType || 'audio/webm',
         });
-        if (blob.size < 300) return;
+        if (blob.size < 300) {
+          recordSecondsRef.current = 0;
+          setRecordSeconds(0);
+          return;
+        }
         try {
           const dataUrl = await blobToDataUrl(blob);
-          if (dataUrl.length > MAX_INLINE_MEDIA_CHARS) {
+          if (dataUrl.length > MAX_VOICE_MEDIA_CHARS) {
             setErrorMsg(
-              'Le message vocal est trop long. Enregistrez un message de 12 secondes maximum.'
+              'Le message vocal est trop volumineux. Essayez un enregistrement un peu plus court.'
             );
             return;
           }
           setSending(true);
+          const ext = (blob.type || '').includes('mp4') ? 'm4a' : 'webm';
           const res = await sendChatMessage({
             conversationId: activeConvId,
             senderId: currentUser.uid,
             senderName: currentUser.displayName,
             msgType: 'vocal',
-            text: `Vocal (${Math.max(1, recordSeconds)} s)`,
-            attachmentName: 'message-vocal.webm',
+            text: `Vocal (${formatDuration(elapsed)})`,
+            attachmentName: `message-vocal.${ext}`,
             attachmentMime: blob.type || 'audio/webm',
             attachmentSize: blob.size,
             mediaData: dataUrl,
@@ -343,6 +419,7 @@ export function MessagingPanel({ currentUser }: Props) {
           setErrorMsg('Impossible d’envoyer le message vocal.');
         } finally {
           setSending(false);
+          recordSecondsRef.current = 0;
           setRecordSeconds(0);
         }
       };
@@ -352,13 +429,14 @@ export function MessagingPanel({ currentUser }: Props) {
       setRecording(true);
       setRecordSeconds(0);
       timerRef.current = window.setInterval(() => {
-        setRecordSeconds((s) => {
-          if (s >= 14) {
-            stopRecording();
-            return 15;
-          }
-          return s + 1;
-        });
+        const next = recordSecondsRef.current + 1;
+        recordSecondsRef.current = next;
+        if (next >= MAX_VOICE_SECONDS) {
+          setRecordSeconds(MAX_VOICE_SECONDS);
+          stopRecording(false);
+          return;
+        }
+        setRecordSeconds(next);
       }, 1000);
     } catch {
       setErrorMsg('Accès au micro refusé. Autorisez le micro dans votre navigateur.');
@@ -392,17 +470,48 @@ export function MessagingPanel({ currentUser }: Props) {
           }`}
         >
           <div className="p-4 border-b border-[#dde2dd] flex items-center justify-between gap-2 bg-[#f5f7f5]">
-            <h3 className="font-display text-sm font-bold text-[#141414]">
+            <h3 className="font-display text-sm font-bold text-[#141414] truncate">
               Conversations
             </h3>
-            <button
-              type="button"
-              onClick={() => setShowNewModal(true)}
-              className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-[#257a1b] hover:bg-[#1a5c12] text-white text-xs font-semibold cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Nouveau</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {notifSupported && (
+                <button
+                  type="button"
+                  onClick={handleToggleNotifications}
+                  title={
+                    notifEnabled
+                      ? 'Désactiver les notifications'
+                      : notifPermission === 'denied'
+                        ? 'Notifications bloquées'
+                        : 'Activer les notifications'
+                  }
+                  aria-label={
+                    notifEnabled
+                      ? 'Désactiver les notifications'
+                      : 'Activer les notifications'
+                  }
+                  className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg border cursor-pointer transition ${
+                    notifEnabled
+                      ? 'bg-[#eef7ec] border-[#cfe4cb] text-[#257a1b]'
+                      : 'bg-white border-[#dde2dd] text-[#4b524c] hover:text-[#141414]'
+                  }`}
+                >
+                  {notifEnabled ? (
+                    <Bell className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <BellOff className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowNewModal(true)}
+                className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg bg-[#257a1b] hover:bg-[#1a5c12] text-white text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Nouveau</span>
+              </button>
+            </div>
           </div>
 
           {conversations.length === 0 ? (
@@ -466,9 +575,13 @@ export function MessagingPanel({ currentUser }: Props) {
 
         {/* Fenêtre de chat */}
         <section
-          className={`md:col-span-8 border border-[#dde2dd] rounded-2xl bg-white overflow-hidden flex flex-col min-h-[440px] max-h-[680px] ${
-            activeConv ? 'flex' : 'hidden md:flex'
-          }`}
+          className={
+            isFullscreen && activeConv
+              ? 'fixed inset-0 z-50 bg-white flex flex-col w-screen h-[100dvh] pt-safe pb-safe'
+              : `md:col-span-8 border border-[#dde2dd] rounded-2xl bg-white overflow-hidden flex flex-col min-h-[440px] max-h-[680px] ${
+                  activeConv ? 'flex' : 'hidden md:flex'
+                }`
+          }
         >
           {!activeConv ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
@@ -483,25 +596,49 @@ export function MessagingPanel({ currentUser }: Props) {
             </div>
           ) : (
             <>
-              <div className="p-3.5 border-b border-[#dde2dd] bg-[#f5f7f5] flex items-center gap-3">
+              <div className="p-3.5 border-b border-[#dde2dd] bg-[#f5f7f5] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsFullscreen(false);
+                      setActiveConvId(null);
+                    }}
+                    aria-label="Retour aux conversations"
+                    className={`${isFullscreen ? 'flex' : 'md:hidden flex'} min-w-[40px] min-h-[40px] items-center justify-center rounded-lg hover:bg-white cursor-pointer shrink-0`}
+                  >
+                    <ArrowLeft className="w-5 h-5" />
+                  </button>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm sm:text-base font-bold text-[#141414] truncate">
+                      {getConversationTitle(activeConv)}
+                    </h3>
+                    <p className="text-xs text-[#4b524c] truncate">
+                      {activeConv.kind === 'groupe'
+                        ? `${activeConv.participantIds.length} participants`
+                        : 'Discussion privée'}
+                    </p>
+                  </div>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setActiveConvId(null)}
-                  aria-label="Retour aux conversations"
-                  className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-white cursor-pointer"
+                  onClick={() => setIsFullscreen((v) => !v)}
+                  title={isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
+                  aria-label={isFullscreen ? 'Quitter le plein écran' : 'Afficher en plein écran'}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-xs font-semibold text-[#141414] cursor-pointer shrink-0"
                 >
-                  <ArrowLeft className="w-5 h-5" />
+                  {isFullscreen ? (
+                    <>
+                      <Minimize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
+                      <span className="hidden sm:inline">Réduire</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
+                      <span className="hidden sm:inline">Plein écran</span>
+                    </>
+                  )}
                 </button>
-                <div className="min-w-0">
-                  <h3 className="font-display text-sm sm:text-base font-bold text-[#141414] truncate">
-                    {getConversationTitle(activeConv)}
-                  </h3>
-                  <p className="text-xs text-[#4b524c] truncate">
-                    {activeConv.kind === 'groupe'
-                      ? `${activeConv.participantIds.length} participants`
-                      : 'Discussion privée'}
-                  </p>
-                </div>
               </div>
 
               {/* Fil des messages */}
@@ -689,19 +826,33 @@ export function MessagingPanel({ currentUser }: Props) {
                 </button>
 
                 {recording ? (
-                  <button
-                    type="button"
-                    onClick={stopRecording}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl bg-red-600 text-white text-xs font-semibold cursor-pointer shrink-0 tabular-nums"
-                  >
-                    <Square className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{recordSeconds}s / 15s</span>
-                  </button>
+                  <div className="inline-flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => stopRecording(false)}
+                      title="Arrêter et envoyer le message vocal"
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl bg-red-600 text-white text-xs font-semibold cursor-pointer shrink-0 tabular-nums"
+                    >
+                      <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {formatDuration(recordSeconds)} / {formatDuration(MAX_VOICE_SECONDS)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stopRecording(true)}
+                      aria-label="Annuler l’enregistrement vocal"
+                      title="Annuler"
+                      className="min-w-[36px] min-h-[40px] flex items-center justify-center rounded-xl border border-[#dde2dd] bg-[#f5f7f5] text-[#4b524c] hover:text-red-700 cursor-pointer shrink-0"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
                 ) : (
                   <button
                     type="button"
                     onClick={startRecording}
-                    title="Enregistrer un message vocal (15 s max)"
+                    title="Enregistrer un message vocal (jusqu’à 2 min)"
                     className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border border-[#dde2dd] text-[#141414] hover:bg-[#f5f7f5] cursor-pointer shrink-0"
                   >
                     <Mic className="w-4 h-4" aria-hidden="true" />
