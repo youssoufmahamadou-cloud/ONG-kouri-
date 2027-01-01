@@ -838,24 +838,34 @@ export function AdminPanel({ currentUid }: Props) {
 
   return (
     <div className="space-y-6">
-      {/* Téléchargement de la présentation Word */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3.5 rounded-2xl bg-[#eef7ec] border border-[#cfe4cb]">
+      {/* Téléchargement des présentations Word */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 p-3.5 rounded-2xl bg-[#eef7ec] border border-[#cfe4cb]">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-[#141414]">
-            Présentation Word de l’application
+            Présentations Word de l’application
           </p>
           <p className="text-xs text-[#4b524c]">
-            Document officiel (.docx) prêt à partager pour présenter l’application à l’équipe et aux partenaires.
+            Deux documents à jour (.docx) : le guide complet pour les membres et la fiche résumée pour les partenaires et le public.
           </p>
         </div>
-        <a
-          href="/Presentation_Application_ONG_Kouri.docx"
-          download="Presentation_Application_ONG_Kouri.docx"
-          className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-[#257a1b] hover:bg-[#1e6416] text-white text-sm font-semibold whitespace-nowrap shrink-0 transition"
-        >
-          <Download className="w-4 h-4" aria-hidden="true" />
-          <span>Télécharger (.docx)</span>
-        </a>
+        <div className="flex flex-col sm:flex-row gap-2 shrink-0">
+          <a
+            href="/Presentation_Detaillee_Membres_ONG_Kouri.docx"
+            download="Presentation_Detaillee_Membres_ONG_Kouri.docx"
+            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-[#257a1b] hover:bg-[#1e6416] text-white text-xs sm:text-sm font-semibold whitespace-nowrap transition"
+          >
+            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Détaillée — Membres</span>
+          </a>
+          <a
+            href="/Presentation_Resume_ONG_Kouri.docx"
+            download="Presentation_Resume_ONG_Kouri.docx"
+            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-[#257a1b] bg-white hover:bg-[#f5faf4] text-[#1a5c12] text-xs sm:text-sm font-semibold whitespace-nowrap transition"
+          >
+            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Résumé — Externe</span>
+          </a>
+        </div>
       </div>
 
       {/* Sous-onglets Admin */}

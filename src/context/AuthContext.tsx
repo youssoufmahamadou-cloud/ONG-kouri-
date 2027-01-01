@@ -211,7 +211,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const isAdmin =
     Boolean(user?.emailVerified) &&
-    (user?.email === BOOTSTRAPPED_ADMIN_EMAIL || profile?.role === 'admin');
+    (user?.email === BOOTSTRAPPED_ADMIN_EMAIL ||
+      (profile?.role === 'admin' && profile?.status === 'valide'));
   const isValidated = isAdmin || profile?.status === 'valide';
 
   return (

@@ -50,6 +50,12 @@ export function TeamPage() {
     setLocation(profile.location);
   }, [profile]);
 
+  useEffect(() => {
+    if (!isAdmin && tab === 'admin') {
+      setTab('messagerie');
+    }
+  }, [isAdmin, tab]);
+
   if (!authReady) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center text-sm text-[#4b524c]">
@@ -69,8 +75,7 @@ export function TeamPage() {
               Espace équipe
             </h1>
             <p className="mt-2 text-sm text-[#4b524c] leading-relaxed">
-              Réservé aux membres validés de l’ONG Kouri : messagerie interne et
-              administration.
+              Messagerie interne et appels réservés aux membres validés de l’ONG Kouri. Toutes les fonctions de gestion sont réservées exclusivement à l’administrateur.
             </p>
           </div>
 
