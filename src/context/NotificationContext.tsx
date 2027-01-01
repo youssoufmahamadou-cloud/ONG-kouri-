@@ -72,7 +72,7 @@ export function NotificationProvider({
   children: ReactNode;
   onNavigate: (route: PublicRoute) => void;
 }) {
-  const { user, isValidated } = useAuth();
+  const { user, isValidated, isAdmin } = useAuth();
   const [supported] = useState(() => isNotificationSupported());
   const [permission, setPermission] = useState<AppNotificationPermission>(() =>
     getNotificationPermission()
@@ -258,6 +258,53 @@ export function NotificationProvider({
 
     return unsub;
   }, [user, isValidated, triggerAlert]);
+
+  // 4. Surveillance temps réel des nouvelles demandes d'inscription (admin uniquement)
+  useEffect(() => {
+    if (!user || !isAdmin) return;
+    const seenIds = new Set<string>();
+    let initialized = false;
+
+    const q = query(
+      collection(db, 'utilisateurs'),
+      where('status', '==', 'en_attente'),
+      limit(20)
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        if (!initialized) {
+          snap.docs.forEach((d) => seenIds.add(d.id));
+          initialized = true;
+          return;
+        }
+        snap.docChanges().forEach((change) => {
+          if (change.type === 'added' && !seenIds.has(change.doc.id)) {
+            seenIds.add(change.doc.id);
+            const data = change.doc.data();
+            const name = String(data.displayName || '').trim();
+            const email = String(data.email || '').trim();
+            triggerAlert(
+              {
+                title: 'Nouvelle demande de membre',
+                body: name
+                  ? `${name}${email ? ` (${email})` : ''} attend votre validation.`
+                  : email || 'Un nouveau compte attend votre validation.',
+                targetRoute: 'equipe',
+              },
+              `pending-${change.doc.id}`
+            );
+          }
+        });
+      },
+      () => {
+        // Silencieux si hors ligne
+      }
+    );
+
+    return unsub;
+  }, [user, isAdmin, triggerAlert]);
 
   const enableNotifications = async (): Promise<AppNotificationPermission> => {
     const res = await requestNotificationPermission();

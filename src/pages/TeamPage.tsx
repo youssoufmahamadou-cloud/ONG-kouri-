@@ -1,5 +1,7 @@
 import {
   Clock,
+  Eye,
+  EyeOff,
   LogOut,
   MessageSquare,
   RefreshCw,
@@ -26,12 +28,24 @@ export function TeamPage() {
     isValidated,
     loadingAuth,
     authError,
+    authNotice,
     signInWithGoogle,
+    signInWithEmail,
+    registerWithEmail,
+    resetPassword,
+    clearAuthFeedback,
     logout,
     refreshProfile,
   } = useAuth();
 
   const [tab, setTab] = useState<TeamTab>('messagerie');
+  const [authMode, setAuthMode] = useState<'connexion' | 'inscription'>('connexion');
+  const [authName, setAuthName] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authPasswordConfirm, setAuthPasswordConfirm] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [localAuthError, setLocalAuthError] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -66,43 +80,244 @@ export function TeamPage() {
 
   // Non connecté
   if (!user) {
+    const displayedError = localAuthError || authError;
+
+    const handleEmailSubmit = async (e: FormEvent) => {
+      e.preventDefault();
+      setLocalAuthError('');
+      if (authMode === 'connexion') {
+        await signInWithEmail(authEmail, authPassword);
+      } else {
+        if (authPassword.length < 6) {
+          setLocalAuthError('Le mot de passe doit contenir au moins 6 caractères.');
+          return;
+        }
+        if (authPassword !== authPasswordConfirm) {
+          setLocalAuthError('Les deux mots de passe ne correspondent pas.');
+          return;
+        }
+        await registerWithEmail(authName, authEmail, authPassword);
+      }
+    };
+
+    const switchMode = (next: 'connexion' | 'inscription') => {
+      setAuthMode(next);
+      setLocalAuthError('');
+      clearAuthFeedback();
+    };
+
     return (
-      <div className="max-w-md mx-auto px-4 sm:px-6 py-12 md:py-16">
-        <div className="p-6 sm:p-8 rounded-2xl border border-[#dde2dd] bg-white space-y-6 text-center">
-          <KouriLogo size="md" className="mx-auto" />
-          <div>
+      <div className="max-w-md mx-auto px-4 sm:px-6 py-10 md:py-14">
+        <div className="p-6 sm:p-8 rounded-2xl border border-[#dde2dd] bg-white space-y-5">
+          <div className="text-center space-y-2">
+            <KouriLogo size="md" className="mx-auto" />
             <h1 className="font-display text-2xl font-extrabold text-[#141414]">
               Espace équipe
             </h1>
-            <p className="mt-2 text-sm text-[#4b524c] leading-relaxed">
+            <p className="text-sm text-[#4b524c] leading-relaxed">
               Messagerie interne et appels réservés aux membres validés de l’ONG Kouri. Toutes les fonctions de gestion sont réservées exclusivement à l’administrateur.
             </p>
           </div>
 
-          {authError && (
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#f5f7f5]">
+            <button
+              type="button"
+              onClick={() => switchMode('connexion')}
+              className={`min-h-[40px] rounded-lg text-sm font-semibold transition cursor-pointer ${
+                authMode === 'connexion'
+                  ? 'bg-white text-[#257a1b] shadow-sm'
+                  : 'text-[#4b524c]'
+              }`}
+            >
+              Se connecter
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('inscription')}
+              className={`min-h-[40px] rounded-lg text-sm font-semibold transition cursor-pointer ${
+                authMode === 'inscription'
+                  ? 'bg-white text-[#257a1b] shadow-sm'
+                  : 'text-[#4b524c]'
+              }`}
+            >
+              Créer un compte
+            </button>
+          </div>
+
+          {displayedError && (
             <p
               role="alert"
-              className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800"
+              className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 leading-relaxed"
             >
-              {authError}
+              {displayedError}
             </p>
           )}
 
+          {authNotice && (
+            <p
+              role="status"
+              className="p-3 rounded-xl bg-[#eef7ec] border border-[#cfe4cb] text-xs text-[#1a5c12] leading-relaxed"
+            >
+              {authNotice}
+            </p>
+          )}
+
+          <form onSubmit={handleEmailSubmit} className="space-y-3">
+            {authMode === 'inscription' && (
+              <div>
+                <label
+                  htmlFor="auth-fullname"
+                  className="block text-xs font-semibold text-[#4b524c] mb-1"
+                >
+                  Nom complet
+                </label>
+                <input
+                  id="auth-fullname"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  value={authName}
+                  onChange={(e) => setAuthName(e.target.value)}
+                  placeholder="Ex. : Moussa Ibrahim"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c7cec7] focus:border-[#257a1b] text-sm"
+                />
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="auth-email"
+                className="block text-xs font-semibold text-[#4b524c] mb-1"
+              >
+                Adresse e-mail
+              </label>
+              <input
+                id="auth-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                placeholder="nom@exemple.com"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c7cec7] focus:border-[#257a1b] text-sm"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="auth-password"
+                className="block text-xs font-semibold text-[#4b524c] mb-1"
+              >
+                Mot de passe
+              </label>
+              <div className="relative">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={authMode === 'inscription' ? 6 : 1}
+                  autoComplete={
+                    authMode === 'connexion' ? 'current-password' : 'new-password'
+                  }
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder={
+                    authMode === 'inscription'
+                      ? 'Au moins 6 caractères'
+                      : 'Votre mot de passe'
+                  }
+                  className="w-full min-h-[44px] pl-3.5 pr-11 rounded-xl border border-[#c7cec7] focus:border-[#257a1b] text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={
+                    showPassword
+                      ? 'Masquer le mot de passe'
+                      : 'Afficher le mot de passe'
+                  }
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#4b524c] hover:bg-[#f5f7f5] cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {authMode === 'inscription' && (
+              <div>
+                <label
+                  htmlFor="auth-password-confirm"
+                  className="block text-xs font-semibold text-[#4b524c] mb-1"
+                >
+                  Confirmer le mot de passe
+                </label>
+                <input
+                  id="auth-password-confirm"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={authPasswordConfirm}
+                  onChange={(e) => setAuthPasswordConfirm(e.target.value)}
+                  placeholder="Répétez le mot de passe"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#c7cec7] focus:border-[#257a1b] text-sm"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loadingAuth}
+              className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#257a1b] hover:bg-[#1a5c12] text-white font-semibold text-sm sm:text-base transition cursor-pointer disabled:opacity-60"
+            >
+              {loadingAuth
+                ? 'Traitement…'
+                : authMode === 'connexion'
+                  ? 'Se connecter'
+                  : 'Envoyer ma demande d’accès'}
+            </button>
+
+            {authMode === 'connexion' && (
+              <button
+                type="button"
+                disabled={loadingAuth}
+                onClick={() => {
+                  setLocalAuthError('');
+                  void resetPassword(authEmail);
+                }}
+                className="w-full text-center text-xs font-semibold text-[#257a1b] hover:underline py-1 cursor-pointer disabled:opacity-50"
+              >
+                Mot de passe oublié ?
+              </button>
+            )}
+          </form>
+
+          <div className="flex items-center gap-3 text-xs text-[#4b524c]">
+            <span className="h-px flex-1 bg-[#dde2dd]" />
+            <span>ou</span>
+            <span className="h-px flex-1 bg-[#dde2dd]" />
+          </div>
+
           <button
             type="button"
-            onClick={signInWithGoogle}
+            onClick={() => {
+              setLocalAuthError('');
+              void signInWithGoogle();
+            }}
             disabled={loadingAuth}
-            className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-[#257a1b] hover:bg-[#1a5c12] text-white font-semibold text-sm sm:text-base transition cursor-pointer disabled:opacity-60"
+            className="w-full min-h-[46px] px-5 py-2.5 rounded-xl border border-[#141414] bg-white hover:bg-[#f5f7f5] text-[#141414] font-semibold text-sm transition cursor-pointer disabled:opacity-60"
           >
-            {loadingAuth
-              ? 'Connexion en cours…'
-              : 'Se connecter avec Google'}
+            Se connecter avec Google
           </button>
 
-          <p className="text-xs text-[#4b524c] leading-relaxed">
-            Première connexion ? Votre compte sera automatiquement placé{' '}
-            <strong>« En attente »</strong> jusqu’à validation par
-            l’administrateur de l’ONG Kouri.
+          <p className="text-xs text-[#4b524c] text-center leading-relaxed">
+            Première connexion ? Votre demande est envoyée à l’administrateur et placée{' '}
+            <strong>« En attente »</strong> : dès qu’il vous approuve, vous devenez directement membre.
           </p>
         </div>
       </div>

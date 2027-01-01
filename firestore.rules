@@ -41,7 +41,7 @@ service cloud.firestore {
     }
 
     function isValidatedMember() {
-      return isVerifiedUser()
+      return isSignedIn()
         && (
           isAdmin()
           || (
@@ -489,7 +489,7 @@ service cloud.firestore {
       allow list: if isAdmin() || (isValidatedMember() && existing().status == 'valide');
       allow create: if isValidId(userId)
         && isValidUtilisateur(incoming())
-        && isVerifiedUser()
+        && isSignedIn()
         && incoming().uid == userId
         && request.auth.uid == userId
         && incoming().email == request.auth.token.email
@@ -497,11 +497,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (incoming().role == 'membre' && incoming().status == 'en_attente')
-          || (request.auth.token.email == 'youssoufmahamadou@gmail.com' && incoming().role == 'admin' && incoming().status == 'valide')
+          || (request.auth.token.email_verified == true && request.auth.token.email == 'youssoufmahamadou@gmail.com' && incoming().role == 'admin' && incoming().status == 'valide')
         );
       allow update: if isValidId(userId)
         && isValidUtilisateur(incoming())
-        && isVerifiedUser()
+        && isSignedIn()
         && incoming().uid == existing().uid
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
