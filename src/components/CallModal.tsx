@@ -1,6 +1,6 @@
 import { ExternalLink, Phone, PhoneOff, Video } from 'lucide-react';
 import { useEffect } from 'react';
-import { buildCallEmbedUrl, CallMode } from '../lib/calls';
+import { buildCallEmbedUrl, CallMode, normalizeEmbedCallUrl } from '../lib/calls';
 
 interface Props {
   roomUrl: string;
@@ -17,7 +17,8 @@ export function CallModal({
   mode,
   onClose,
 }: Props) {
-  const embedUrl = buildCallEmbedUrl(roomUrl, displayName, mode);
+  const safeRoomUrl = normalizeEmbedCallUrl(roomUrl);
+  const embedUrl = buildCallEmbedUrl(safeRoomUrl, displayName, mode);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -54,7 +55,7 @@ export function CallModal({
 
         <div className="flex items-center gap-2 shrink-0">
           <a
-            href={roomUrl}
+            href={safeRoomUrl}
             target="_blank"
             rel="noopener noreferrer"
             title="Ouvrir dans le navigateur si le micro ou la caméra ne démarre pas"

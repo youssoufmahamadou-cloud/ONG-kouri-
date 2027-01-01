@@ -739,7 +739,7 @@ function buildDetailedDoc(logoBuffer: Buffer): Document {
               ],
               [
                 'Appels vocaux et vidéo (gratuits)',
-                'En haut de chaque discussion (privée ou groupe), utilisez l’icône Téléphone (appel vocal) ou Caméra (appel vidéo). L’appel s’ouvre dans l’application (sans compte à créer, serveur communautaire Jitsi meet.ffmuc.net) et envoie une carte « Rejoindre l’appel » dans le fil. Utilisez le bouton rouge « Raccrocher » pour terminer, ou « Navigateur » si le téléphone bloque le micro/la caméra.',
+                'En haut de chaque discussion (privée ou groupe), utilisez l’icône Téléphone (appel vocal) ou Caméra (appel vidéo). L’appel s’ouvre dans l’application (sans compte à créer, serveur Jitsi jitsi.riot.im) et envoie une carte « Rejoindre l’appel » dans le fil. Utilisez le bouton rouge « Raccrocher » pour terminer, ou « Navigateur » si le téléphone bloque le micro/la caméra.',
               ],
               [
                 'Notifications en temps réel',
