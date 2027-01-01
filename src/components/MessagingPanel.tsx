@@ -5,6 +5,7 @@ import {
   BellOff,
   Check,
   CheckCheck,
+  CheckSquare,
   Clock,
   ExternalLink,
   Eye,
@@ -41,6 +42,8 @@ import {
   createConversation,
   deleteMessageForEveryone,
   deleteMessageForMe,
+  deleteMessagesForEveryone,
+  deleteMessagesForMe,
   fetchValidatedDirectory,
   flushChatOutbox,
   getQueuedMessagesForConversation,
@@ -116,6 +119,11 @@ export function MessagingPanel({ currentUser }: Props) {
   const [deleteTarget, setDeleteTarget] = useState<ChatMessageDoc | null>(null);
   const [deletingMsg, setDeletingMsg] = useState(false);
 
+  // Sélection multiple de messages (cocher et supprimer)
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
+  const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
+
   // Enregistrement vocal (≤ 2 min)
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -185,18 +193,37 @@ export function MessagingPanel({ currentUser }: Props) {
   }, [messages.length, queuedMessages.length]);
 
   useEffect(() => {
-    if (!isFullscreen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    setSelectionMode(false);
+    setSelectedMsgIds([]);
+    setShowBulkDeleteModal(false);
+  }, [activeConvId]);
+
+  useEffect(() => {
+    if (!isFullscreen && !selectionMode) return;
+    const prevOverflow = isFullscreen ? document.body.style.overflow : '';
+    if (isFullscreen) {
+      document.body.style.overflow = 'hidden';
+    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setIsFullscreen(false);
+      if (e.key === 'Escape') {
+        if (showBulkDeleteModal) {
+          setShowBulkDeleteModal(false);
+        } else if (selectionMode) {
+          setSelectionMode(false);
+          setSelectedMsgIds([]);
+        } else if (isFullscreen) {
+          setIsFullscreen(false);
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      if (isFullscreen) {
+        document.body.style.overflow = prevOverflow;
+      }
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, selectionMode, showBulkDeleteModal]);
 
   const userMap = useMemo(() => {
     const map = new Map<string, UtilisateurProfile>();
@@ -267,6 +294,108 @@ export function MessagingPanel({ currentUser }: Props) {
       setDeleteTarget(null);
     } catch {
       setErrorMsg('Impossible de supprimer ce message pour tous.');
+    } finally {
+      setDeletingMsg(false);
+    }
+  };
+
+  const selectedMessages = useMemo(
+    () => displayedMessages.filter((m) => selectedMsgIds.includes(m.id)),
+    [displayedMessages, selectedMsgIds]
+  );
+
+  const selectedDeletableForAll = useMemo(
+    () =>
+      selectedMessages.filter(
+        (m) =>
+          m.senderId === currentUser.uid && !m.deletedForAll && !m.pending
+      ),
+    [selectedMessages, currentUser.uid]
+  );
+
+  const allDisplayedSelected =
+    displayedMessages.length > 0 &&
+    selectedMessages.length === displayedMessages.length;
+
+  const toggleMessageSelection = (messageId: string) => {
+    setSelectedMsgIds((prev) =>
+      prev.includes(messageId)
+        ? prev.filter((id) => id !== messageId)
+        : [...prev, messageId]
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    if (allDisplayedSelected) {
+      setSelectedMsgIds([]);
+    } else {
+      setSelectedMsgIds(displayedMessages.map((m) => m.id));
+    }
+  };
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedMsgIds([]);
+    setShowBulkDeleteModal(false);
+  };
+
+  const handleBulkDeleteForMe = async () => {
+    if (!activeConvId || selectedMessages.length === 0 || deletingMsg) return;
+    setErrorMsg('');
+    setDeletingMsg(true);
+    try {
+      const pendingItems = selectedMessages.filter((m) => m.pending);
+      const serverIds = selectedMessages
+        .filter((m) => !m.pending)
+        .map((m) => m.id);
+
+      pendingItems.forEach((m) => removeQueuedMessage(m.conversationId, m.id));
+      if (pendingItems.length > 0) {
+        setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+      }
+      if (serverIds.length > 0) {
+        await deleteMessagesForMe(activeConvId, serverIds, currentUser.uid);
+      }
+      exitSelectionMode();
+    } catch {
+      setErrorMsg('Impossible de supprimer les messages sélectionnés de votre côté.');
+    } finally {
+      setDeletingMsg(false);
+    }
+  };
+
+  const handleBulkDeleteForEveryone = async () => {
+    if (!activeConvId || selectedMessages.length === 0 || deletingMsg) return;
+    setErrorMsg('');
+    setDeletingMsg(true);
+    try {
+      const forAllIds = selectedDeletableForAll.map((m) => m.id);
+      const forAllSet = new Set(forAllIds);
+      const remaining = selectedMessages.filter((m) => !forAllSet.has(m.id));
+      const pendingRemaining = remaining.filter((m) => m.pending);
+      const serverForMeIds = remaining
+        .filter((m) => !m.pending)
+        .map((m) => m.id);
+
+      const latestServerId =
+        messages.length > 0 ? messages[messages.length - 1].id : '';
+      const updatesLatest = Boolean(latestServerId && forAllSet.has(latestServerId));
+
+      pendingRemaining.forEach((m) =>
+        removeQueuedMessage(m.conversationId, m.id)
+      );
+      if (pendingRemaining.length > 0) {
+        setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+      }
+      if (forAllIds.length > 0) {
+        await deleteMessagesForEveryone(activeConvId, forAllIds, updatesLatest);
+      }
+      if (serverForMeIds.length > 0) {
+        await deleteMessagesForMe(activeConvId, serverForMeIds, currentUser.uid);
+      }
+      exitSelectionMode();
+    } catch {
+      setErrorMsg('Impossible de supprimer certains messages pour tous.');
     } finally {
       setDeletingMsg(false);
     }
@@ -745,70 +874,123 @@ export function MessagingPanel({ currentUser }: Props) {
             </div>
           ) : (
             <>
-              <div className="p-3.5 border-b border-[#dde2dd] bg-[#f5f7f5] flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsFullscreen(false);
-                      setActiveConvId(null);
-                    }}
-                    aria-label="Retour aux conversations"
-                    className={`${isFullscreen ? 'flex' : 'md:hidden flex'} min-w-[40px] min-h-[40px] items-center justify-center rounded-lg hover:bg-white cursor-pointer shrink-0`}
-                  >
-                    <ArrowLeft className="w-5 h-5" />
-                  </button>
-                  <div className="min-w-0">
-                    <h3 className="font-display text-sm sm:text-base font-bold text-[#141414] truncate">
-                      {getConversationTitle(activeConv)}
-                    </h3>
-                    <p className="text-xs text-[#4b524c] truncate">
-                      {activeConv.kind === 'groupe'
-                        ? `${activeConv.participantIds.length} participants`
-                        : 'Discussion privée'}
+              {selectionMode ? (
+                <div className="p-3 border-b border-[#cfe4cb] bg-[#eef7ec] flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={exitSelectionMode}
+                      aria-label="Annuler la sélection"
+                      title="Annuler la sélection"
+                      className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg bg-white border border-[#cfe4cb] text-[#141414] hover:bg-[#f5f7f5] cursor-pointer shrink-0"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <p className="font-display text-sm font-bold text-[#141414] truncate tabular-nums">
+                      {selectedMessages.length}{' '}
+                      {selectedMessages.length > 1 ? 'sélectionnés' : 'sélectionné'}
                     </p>
                   </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleToggleSelectAll}
+                      className="min-h-[36px] px-2.5 rounded-lg bg-white border border-[#cfe4cb] hover:bg-[#f5f7f5] text-xs font-semibold text-[#1a5c12] cursor-pointer"
+                    >
+                      {allDisplayedSelected ? 'Tout décocher' : 'Tout cocher'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedMessages.length === 0}
+                      onClick={() => setShowBulkDeleteModal(true)}
+                      aria-label="Supprimer les messages sélectionnés"
+                      className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span className="hidden sm:inline">Supprimer</span>
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleStartCall('audio')}
-                    title="Démarrer un appel vocal"
-                    aria-label="Démarrer un appel vocal"
-                    className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-[#257a1b] cursor-pointer shrink-0"
-                  >
-                    <Phone className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleStartCall('video')}
-                    title="Démarrer un appel vidéo"
-                    aria-label="Démarrer un appel vidéo"
-                    className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-[#257a1b] cursor-pointer shrink-0"
-                  >
-                    <Video className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsFullscreen((v) => !v)}
-                    title={isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
-                    aria-label={isFullscreen ? 'Quitter le plein écran' : 'Afficher en plein écran'}
-                    className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-xs font-semibold text-[#141414] cursor-pointer shrink-0"
-                  >
-                    {isFullscreen ? (
-                      <>
-                        <Minimize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
-                        <span className="hidden sm:inline">Réduire</span>
-                      </>
-                    ) : (
-                      <>
-                        <Maximize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
-                        <span className="hidden sm:inline">Plein écran</span>
-                      </>
+              ) : (
+                <div className="p-3.5 border-b border-[#dde2dd] bg-[#f5f7f5] flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsFullscreen(false);
+                        setActiveConvId(null);
+                      }}
+                      aria-label="Retour aux conversations"
+                      className={`${isFullscreen ? 'flex' : 'md:hidden flex'} min-w-[40px] min-h-[40px] items-center justify-center rounded-lg hover:bg-white cursor-pointer shrink-0`}
+                    >
+                      <ArrowLeft className="w-5 h-5" />
+                    </button>
+                    <div className="min-w-0">
+                      <h3 className="font-display text-sm sm:text-base font-bold text-[#141414] truncate">
+                        {getConversationTitle(activeConv)}
+                      </h3>
+                      <p className="text-xs text-[#4b524c] truncate">
+                        {activeConv.kind === 'groupe'
+                          ? `${activeConv.participantIds.length} participants`
+                          : 'Discussion privée'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {displayedMessages.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowFileBox(false);
+                          setSelectionMode(true);
+                        }}
+                        title="Cocher et supprimer des messages"
+                        aria-label="Cocher des messages"
+                        className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-[#257a1b] cursor-pointer shrink-0"
+                      >
+                        <CheckSquare className="w-4 h-4" aria-hidden="true" />
+                      </button>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStartCall('audio')}
+                      title="Démarrer un appel vocal"
+                      aria-label="Démarrer un appel vocal"
+                      className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-[#257a1b] cursor-pointer shrink-0"
+                    >
+                      <Phone className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStartCall('video')}
+                      title="Démarrer un appel vidéo"
+                      aria-label="Démarrer un appel vidéo"
+                      className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-[#257a1b] cursor-pointer shrink-0"
+                    >
+                      <Video className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsFullscreen((v) => !v)}
+                      title={isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
+                      aria-label={isFullscreen ? 'Quitter le plein écran' : 'Afficher en plein écran'}
+                      className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-xs font-semibold text-[#141414] cursor-pointer shrink-0"
+                    >
+                      {isFullscreen ? (
+                        <>
+                          <Minimize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
+                          <span className="hidden sm:inline">Réduire</span>
+                        </>
+                      ) : (
+                        <>
+                          <Maximize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
+                          <span className="hidden sm:inline">Plein écran</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Fil des messages */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#fafafa]">
@@ -819,40 +1001,84 @@ export function MessagingPanel({ currentUser }: Props) {
                 ) : (
                   displayedMessages.map((m) => {
                     const isMine = m.senderId === currentUser.uid;
+                    const isSelected = selectedMsgIds.includes(m.id);
                     const readByOthers = m.readBy.some(
                       (id) => id !== m.senderId
                     );
                     return (
                       <div
                         key={m.id}
-                        className={`flex flex-col ${
-                          isMine ? 'items-end' : 'items-start'
+                        onClick={
+                          selectionMode
+                            ? () => toggleMessageSelection(m.id)
+                            : undefined
+                        }
+                        className={`flex items-center gap-2 transition ${
+                          selectionMode
+                            ? `cursor-pointer rounded-xl -mx-2 px-2 py-1 ${
+                                isSelected
+                                  ? 'bg-[#e6f3e3]'
+                                  : 'hover:bg-[#f0f4f0]'
+                              }`
+                            : ''
                         }`}
                       >
-                        <div
-                          className={`flex items-end gap-1.5 group max-w-[92%] sm:max-w-[82%] ${
-                            isMine ? 'flex-row' : 'flex-row-reverse'
-                          }`}
-                        >
+                        {selectionMode && (
                           <button
                             type="button"
-                            onClick={() => setDeleteTarget(m)}
-                            title="Supprimer ce message"
-                            aria-label="Supprimer ce message"
-                            className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded-lg text-[#4b524c] hover:text-red-700 hover:bg-red-50 opacity-55 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-
-                          <div
-                            className={`min-w-0 rounded-2xl px-3.5 py-2.5 text-sm space-y-1.5 ${
-                              m.deletedForAll
-                                ? 'bg-[#f1f3f1] border border-[#dde2dd] text-[#4b524c]'
-                                : isMine
-                                  ? 'bg-[#257a1b] text-white'
-                                  : 'bg-white border border-[#dde2dd] text-[#141414]'
+                            role="checkbox"
+                            aria-checked={isSelected}
+                            aria-label={
+                              isSelected
+                                ? 'Décocher ce message'
+                                : 'Cocher ce message'
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleMessageSelection(m.id);
+                            }}
+                            className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 cursor-pointer transition ${
+                              isSelected
+                                ? 'bg-[#257a1b] border-[#257a1b] text-white'
+                                : 'bg-white border-[#9ca59d] hover:border-[#257a1b]'
                             }`}
                           >
+                            {isSelected && (
+                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                            )}
+                          </button>
+                        )}
+                        <div
+                          className={`flex-1 min-w-0 flex flex-col ${
+                            isMine ? 'items-end' : 'items-start'
+                          } ${selectionMode ? 'pointer-events-none' : ''}`}
+                        >
+                          <div
+                            className={`flex items-end gap-1.5 group max-w-[92%] sm:max-w-[82%] ${
+                              isMine ? 'flex-row' : 'flex-row-reverse'
+                            }`}
+                          >
+                            {!selectionMode && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(m)}
+                                title="Supprimer ce message"
+                                aria-label="Supprimer ce message"
+                                className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded-lg text-[#4b524c] hover:text-red-700 hover:bg-red-50 opacity-55 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+
+                            <div
+                              className={`min-w-0 rounded-2xl px-3.5 py-2.5 text-sm space-y-1.5 ${
+                                m.deletedForAll
+                                  ? 'bg-[#f1f3f1] border border-[#dde2dd] text-[#4b524c]'
+                                  : isMine
+                                    ? 'bg-[#257a1b] text-white'
+                                    : 'bg-white border border-[#dde2dd] text-[#141414]'
+                              }`}
+                            >
                             {!isMine && activeConv.kind === 'groupe' && (
                               <p className="text-[11px] font-bold text-[#257a1b]">
                                 {m.senderName}
@@ -1125,6 +1351,7 @@ export function MessagingPanel({ currentUser }: Props) {
                               ))}
                           </div>
                           </div>
+                          </div>
                         </div>
                       </div>
                     );
@@ -1278,7 +1505,40 @@ export function MessagingPanel({ currentUser }: Props) {
                 </form>
               )}
 
-              {/* Barre de saisie */}
+              {/* Barre de saisie ou barre d'action de sélection */}
+              {selectionMode ? (
+                <div className="p-3.5 border-t border-[#cfe4cb] bg-[#eef7ec] flex items-center justify-between gap-3 shrink-0">
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-bold text-[#141414] tabular-nums">
+                      {selectedMessages.length}{' '}
+                      {selectedMessages.length > 1
+                        ? 'messages cochés'
+                        : 'message coché'}
+                    </p>
+                    <p className="text-[11px] text-[#4b524c] truncate">
+                      Touchez les messages à supprimer
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={exitSelectionMode}
+                      className="min-h-[40px] px-3 rounded-xl border border-[#cfe4cb] bg-white hover:bg-[#f5f7f5] text-xs font-semibold text-[#141414] cursor-pointer"
+                    >
+                      Annuler
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedMessages.length === 0}
+                      onClick={() => setShowBulkDeleteModal(true)}
+                      className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-45 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Supprimer ({selectedMessages.length})</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
               <form
                 onSubmit={handleSendText}
                 className="p-3 border-t border-[#dde2dd] bg-white flex items-center gap-2"
@@ -1363,6 +1623,7 @@ export function MessagingPanel({ currentUser }: Props) {
                   <Send className="w-4 h-4" aria-hidden="true" />
                 </button>
               </form>
+              )}
             </>
           )}
         </section>
@@ -1554,6 +1815,73 @@ export function MessagingPanel({ currentUser }: Props) {
                 type="button"
                 disabled={deletingMsg}
                 onClick={() => setDeleteTarget(null)}
+                className="w-full min-h-[42px] px-4 rounded-xl bg-[#f5f7f5] hover:bg-[#e8ece8] text-[#141414] text-sm font-semibold cursor-pointer"
+              >
+                Annuler
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBulkDeleteModal && selectedMessages.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bulk-delete-msg-title"
+          className="fixed inset-0 z-[70] bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => !deletingMsg && setShowBulkDeleteModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-2xl p-5 space-y-4 shadow-xl"
+          >
+            <div className="space-y-1">
+              <h3
+                id="bulk-delete-msg-title"
+                className="font-display text-base font-bold text-[#141414]"
+              >
+                Supprimer {selectedMessages.length}{' '}
+                {selectedMessages.length > 1 ? 'messages' : 'message'} ?
+              </h3>
+              <p className="text-xs text-[#4b524c] leading-relaxed">
+                {selectedDeletableForAll.length === selectedMessages.length
+                  ? 'Vous pouvez les supprimer uniquement de votre côté ou les effacer pour tous les membres.'
+                  : selectedDeletableForAll.length > 0
+                    ? `Vous avez coché ${selectedDeletableForAll.length} message${selectedDeletableForAll.length > 1 ? 's' : ''} envoyé${selectedDeletableForAll.length > 1 ? 's' : ''} par vous. Les messages des autres membres seront supprimés uniquement de votre côté.`
+                    : 'Ces messages seront supprimés uniquement de votre côté. Les autres membres pourront toujours les voir.'}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              {selectedDeletableForAll.length > 0 && (
+                <button
+                  type="button"
+                  disabled={deletingMsg}
+                  onClick={handleBulkDeleteForEveryone}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {selectedDeletableForAll.length === selectedMessages.length
+                    ? `Supprimer pour tous (${selectedMessages.length})`
+                    : `Les miens pour tous (${selectedDeletableForAll.length}), le reste pour moi`}
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={deletingMsg}
+                onClick={handleBulkDeleteForMe}
+                className="w-full min-h-[44px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-sm font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {selectedMessages.length > 1
+                  ? `Tout supprimer pour moi (${selectedMessages.length})`
+                  : 'Supprimer pour moi'}
+              </button>
+
+              <button
+                type="button"
+                disabled={deletingMsg}
+                onClick={() => setShowBulkDeleteModal(false)}
                 className="w-full min-h-[42px] px-4 rounded-xl bg-[#f5f7f5] hover:bg-[#e8ece8] text-[#141414] text-sm font-semibold cursor-pointer"
               >
                 Annuler

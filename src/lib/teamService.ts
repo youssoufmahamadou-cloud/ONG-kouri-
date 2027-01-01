@@ -1078,3 +1078,64 @@ export async function deleteMessageForEveryone(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export async function deleteMessagesForMe(
+  conversationId: string,
+  messageIds: string[],
+  uid: string
+): Promise<void> {
+  if (messageIds.length === 0) return;
+  const path = `conversations/${conversationId}/messages`;
+  try {
+    for (let i = 0; i < messageIds.length; i += 400) {
+      const chunk = messageIds.slice(i, i + 400);
+      const batch = writeBatch(db);
+      for (const messageId of chunk) {
+        batch.update(doc(db, path, messageId), {
+          deletedFor: arrayUnion(uid),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMessagesForEveryone(
+  conversationId: string,
+  messageIds: string[],
+  updateLatestPreview: boolean
+): Promise<void> {
+  if (messageIds.length === 0) return;
+  const path = `conversations/${conversationId}/messages`;
+  try {
+    for (let i = 0; i < messageIds.length; i += 350) {
+      const chunk = messageIds.slice(i, i + 350);
+      const batch = writeBatch(db);
+      for (const messageId of chunk) {
+        batch.update(doc(db, path, messageId), {
+          msgType: 'texte',
+          text: '',
+          attachmentName: '',
+          attachmentMime: '',
+          attachmentSize: 0,
+          attachmentUrl: '',
+          mediaData: '',
+          deletedForAll: true,
+        });
+      }
+      if (updateLatestPreview && i + 350 >= messageIds.length) {
+        batch.update(doc(db, 'conversations', conversationId), {
+          lastMessageText: 'Message supprimé',
+          lastMessageType: 'texte',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
