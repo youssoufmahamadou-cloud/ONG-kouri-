@@ -14,17 +14,21 @@ import {
   Mic,
   Minimize2,
   Paperclip,
+  Phone,
   Play,
   Plus,
   Send,
   Square,
   Upload,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { CallModal } from './CallModal';
 import { MediaViewerModal, ViewerMediaItem } from './MediaViewerModal';
 import { useNotifications } from '../context/NotificationContext';
+import { CallMode, createCallRoomUrl, isCallRoomUrl } from '../lib/calls';
 import { detectPreviewMediaKind } from '../lib/mediaViewer';
 import {
   blobToDataUrl,
@@ -98,6 +102,11 @@ export function MessagingPanel({ currentUser }: Props) {
   const [viewerState, setViewerState] = useState<{
     items: ViewerMediaItem[];
     initialIndex: number;
+  } | null>(null);
+  const [activeCall, setActiveCall] = useState<{
+    roomUrl: string;
+    title: string;
+    mode: CallMode;
   } | null>(null);
 
   // Enregistrement vocal (≤ 2 min)
@@ -377,6 +386,37 @@ export function MessagingPanel({ currentUser }: Props) {
       recorderRef.current.stop();
     }
     setRecording(false);
+  };
+
+  const handleStartCall = (mode: CallMode) => {
+    if (!activeConv || !activeConvId) return;
+    setErrorMsg('');
+    const roomUrl = createCallRoomUrl(activeConvId);
+    const title = getConversationTitle(activeConv);
+    setActiveCall({ roomUrl, title, mode });
+
+    void sendChatMessage({
+      conversationId: activeConvId,
+      senderId: currentUser.uid,
+      senderName: currentUser.displayName,
+      msgType: 'fichier',
+      text:
+        mode === 'audio'
+          ? 'Appel vocal démarré — appuyez sur Rejoindre.'
+          : 'Appel vidéo démarré — appuyez sur Rejoindre.',
+      attachmentName: mode === 'audio' ? 'Appel vocal' : 'Appel vidéo',
+      attachmentMime: 'text/uri-list',
+      attachmentSize: 0,
+      attachmentUrl: roomUrl,
+    })
+      .then((res) => {
+        if (res.queued) {
+          setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+        }
+      })
+      .catch(() => {
+        // L'appel reste ouvert même si l'envoi de l'invitation échoue
+      });
   };
 
   const handleToggleNotifications = async () => {
@@ -673,25 +713,45 @@ export function MessagingPanel({ currentUser }: Props) {
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsFullscreen((v) => !v)}
-                  title={isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
-                  aria-label={isFullscreen ? 'Quitter le plein écran' : 'Afficher en plein écran'}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-xs font-semibold text-[#141414] cursor-pointer shrink-0"
-                >
-                  {isFullscreen ? (
-                    <>
-                      <Minimize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
-                      <span className="hidden sm:inline">Réduire</span>
-                    </>
-                  ) : (
-                    <>
-                      <Maximize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
-                      <span className="hidden sm:inline">Plein écran</span>
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleStartCall('audio')}
+                    title="Démarrer un appel vocal"
+                    aria-label="Démarrer un appel vocal"
+                    className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-[#257a1b] cursor-pointer shrink-0"
+                  >
+                    <Phone className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStartCall('video')}
+                    title="Démarrer un appel vidéo"
+                    aria-label="Démarrer un appel vidéo"
+                    className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-[#257a1b] cursor-pointer shrink-0"
+                  >
+                    <Video className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsFullscreen((v) => !v)}
+                    title={isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
+                    aria-label={isFullscreen ? 'Quitter le plein écran' : 'Afficher en plein écran'}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-xs font-semibold text-[#141414] cursor-pointer shrink-0"
+                  >
+                    {isFullscreen ? (
+                      <>
+                        <Minimize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
+                        <span className="hidden sm:inline">Réduire</span>
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="w-4 h-4 text-[#257a1b]" aria-hidden="true" />
+                        <span className="hidden sm:inline">Plein écran</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
               {/* Fil des messages */}
@@ -762,6 +822,71 @@ export function MessagingPanel({ currentUser }: Props) {
                           )}
 
                           {m.msgType === 'fichier' && (() => {
+                            if (isCallRoomUrl(m.attachmentUrl)) {
+                              const isAudioInvite = m.attachmentName
+                                .toLowerCase()
+                                .includes('vocal');
+                              const inviteMode: CallMode = isAudioInvite
+                                ? 'audio'
+                                : 'video';
+                              return (
+                                <div
+                                  className={`p-3 rounded-xl text-xs space-y-2.5 ${
+                                    isMine
+                                      ? 'bg-white/15'
+                                      : 'bg-[#eef7ec] border border-[#cde5c8]'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2">
+                                    {isAudioInvite ? (
+                                      <Phone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    ) : (
+                                      <Video className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    )}
+                                    <p className="font-bold">
+                                      {isAudioInvite ? 'Appel vocal' : 'Appel vidéo'}
+                                    </p>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setActiveCall({
+                                          roomUrl: m.attachmentUrl,
+                                          title: getConversationTitle(activeConv),
+                                          mode: inviteMode,
+                                        })
+                                      }
+                                      className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg font-semibold cursor-pointer ${
+                                        isMine
+                                          ? 'bg-white text-[#1a5c12]'
+                                          : 'bg-[#257a1b] hover:bg-[#1a5c12] text-white'
+                                      }`}
+                                    >
+                                      {isAudioInvite ? (
+                                        <Phone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                      ) : (
+                                        <Video className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                      )}
+                                      <span>Rejoindre l’appel</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setActiveCall({
+                                          roomUrl: m.attachmentUrl,
+                                          title: getConversationTitle(activeConv),
+                                          mode: inviteMode === 'audio' ? 'video' : 'audio',
+                                        })
+                                      }
+                                      className="underline font-semibold opacity-90 cursor-pointer"
+                                    >
+                                      {inviteMode === 'audio' ? 'Avec vidéo' : 'Audio seul'}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            }
                             const urlKind = m.attachmentUrl
                               ? detectPreviewMediaKind(m.attachmentUrl, m.attachmentMime)
                               : 'other';
@@ -1284,6 +1409,16 @@ export function MessagingPanel({ currentUser }: Props) {
           items={viewerState.items}
           initialIndex={viewerState.initialIndex}
           onClose={() => setViewerState(null)}
+        />
+      )}
+
+      {activeCall && (
+        <CallModal
+          roomUrl={activeCall.roomUrl}
+          title={activeCall.title}
+          displayName={currentUser.displayName}
+          mode={activeCall.mode}
+          onClose={() => setActiveCall(null)}
         />
       )}
     </div>
