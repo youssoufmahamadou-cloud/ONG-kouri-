@@ -81,6 +81,8 @@ export interface ChatMessageDoc {
   attachmentUrl: string;
   mediaData: string;
   readBy: string[];
+  deletedFor?: string[];
+  deletedForAll?: boolean;
   createdAtMs: number;
   createdAtTime: string;
   pending?: boolean;

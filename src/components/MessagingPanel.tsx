@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  Ban,
   Bell,
   BellOff,
   Check,
@@ -19,6 +20,7 @@ import {
   Plus,
   Send,
   Square,
+  Trash2,
   Upload,
   Users,
   Video,
@@ -37,10 +39,13 @@ import {
 } from '../lib/mediaUtils';
 import {
   createConversation,
+  deleteMessageForEveryone,
+  deleteMessageForMe,
   fetchValidatedDirectory,
   flushChatOutbox,
   getQueuedMessagesForConversation,
   markMessageAsRead,
+  removeQueuedMessage,
   sendChatMessage,
   subscribeConversations,
   subscribeMessages,
@@ -108,6 +113,8 @@ export function MessagingPanel({ currentUser }: Props) {
     title: string;
     mode: CallMode;
   } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ChatMessageDoc | null>(null);
+  const [deletingMsg, setDeletingMsg] = useState(false);
 
   // Enregistrement vocal (≤ 2 min)
   const [recording, setRecording] = useState(false);
@@ -214,7 +221,56 @@ export function MessagingPanel({ currentUser }: Props) {
   };
 
   const activeConv = conversations.find((c) => c.id === activeConvId) || null;
-  const displayedMessages = [...messages, ...queuedMessages];
+  const displayedMessages = [...messages, ...queuedMessages].filter(
+    (m) => !m.deletedFor?.includes(currentUser.uid)
+  );
+
+  const handleConfirmDeleteForMe = async () => {
+    if (!deleteTarget || deletingMsg) return;
+    setErrorMsg('');
+    if (deleteTarget.pending) {
+      removeQueuedMessage(deleteTarget.conversationId, deleteTarget.id);
+      if (activeConvId) {
+        setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+      }
+      setDeleteTarget(null);
+      return;
+    }
+    setDeletingMsg(true);
+    try {
+      await deleteMessageForMe(
+        deleteTarget.conversationId,
+        deleteTarget.id,
+        currentUser.uid
+      );
+      setDeleteTarget(null);
+    } catch {
+      setErrorMsg('Impossible de supprimer ce message de votre côté.');
+    } finally {
+      setDeletingMsg(false);
+    }
+  };
+
+  const handleConfirmDeleteForEveryone = async () => {
+    if (!deleteTarget || deletingMsg) return;
+    if (deleteTarget.senderId !== currentUser.uid || deleteTarget.pending) return;
+    setErrorMsg('');
+    setDeletingMsg(true);
+    try {
+      const isLatest =
+        messages.length > 0 && messages[messages.length - 1].id === deleteTarget.id;
+      await deleteMessageForEveryone(
+        deleteTarget.conversationId,
+        deleteTarget.id,
+        isLatest
+      );
+      setDeleteTarget(null);
+    } catch {
+      setErrorMsg('Impossible de supprimer ce message pour tous.');
+    } finally {
+      setDeletingMsg(false);
+    }
+  };
 
   const handleCreateConversation = async (e: FormEvent) => {
     e.preventDefault();
@@ -774,18 +830,42 @@ export function MessagingPanel({ currentUser }: Props) {
                         }`}
                       >
                         <div
-                          className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 text-sm space-y-1.5 ${
-                            isMine
-                              ? 'bg-[#257a1b] text-white'
-                              : 'bg-white border border-[#dde2dd] text-[#141414]'
+                          className={`flex items-end gap-1.5 group max-w-[92%] sm:max-w-[82%] ${
+                            isMine ? 'flex-row' : 'flex-row-reverse'
                           }`}
                         >
-                          {!isMine && activeConv.kind === 'groupe' && (
-                            <p className="text-[11px] font-bold text-[#257a1b]">
-                              {m.senderName}
-                            </p>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(m)}
+                            title="Supprimer ce message"
+                            aria-label="Supprimer ce message"
+                            className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded-lg text-[#4b524c] hover:text-red-700 hover:bg-red-50 opacity-55 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
 
+                          <div
+                            className={`min-w-0 rounded-2xl px-3.5 py-2.5 text-sm space-y-1.5 ${
+                              m.deletedForAll
+                                ? 'bg-[#f1f3f1] border border-[#dde2dd] text-[#4b524c]'
+                                : isMine
+                                  ? 'bg-[#257a1b] text-white'
+                                  : 'bg-white border border-[#dde2dd] text-[#141414]'
+                            }`}
+                          >
+                            {!isMine && activeConv.kind === 'groupe' && (
+                              <p className="text-[11px] font-bold text-[#257a1b]">
+                                {m.senderName}
+                              </p>
+                            )}
+
+                            {m.deletedForAll ? (
+                              <p className="flex items-center gap-1.5 italic text-xs text-[#4b524c] py-0.5">
+                                <Ban className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Ce message a été supprimé</span>
+                              </p>
+                            ) : (
+                              <>
                           {m.msgType === 'photo' && m.mediaData && (
                             <button
                               type="button"
@@ -1013,14 +1093,20 @@ export function MessagingPanel({ currentUser }: Props) {
                               {m.text}
                             </p>
                           )}
+                              </>
+                            )}
 
                           <div
                             className={`flex items-center justify-end gap-1 text-[10px] tabular-nums ${
-                              isMine ? 'text-white/80' : 'text-[#4b524c]'
+                              m.deletedForAll
+                                ? 'text-[#4b524c]'
+                                : isMine
+                                  ? 'text-white/80'
+                                  : 'text-[#4b524c]'
                             }`}
                           >
                             <span>{m.createdAtTime}</span>
-                            {isMine &&
+                            {isMine && !m.deletedForAll &&
                               (m.pending ? (
                                 <Clock
                                   className="w-3 h-3"
@@ -1037,6 +1123,7 @@ export function MessagingPanel({ currentUser }: Props) {
                                   aria-label="Envoyé"
                                 />
                               ))}
+                          </div>
                           </div>
                         </div>
                       </div>
@@ -1410,6 +1497,70 @@ export function MessagingPanel({ currentUser }: Props) {
           initialIndex={viewerState.initialIndex}
           onClose={() => setViewerState(null)}
         />
+      )}
+
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-msg-title"
+          className="fixed inset-0 z-[70] bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => !deletingMsg && setDeleteTarget(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-2xl p-5 space-y-4 shadow-xl"
+          >
+            <div className="space-y-1">
+              <h3
+                id="delete-msg-title"
+                className="font-display text-base font-bold text-[#141414]"
+              >
+                Supprimer ce message ?
+              </h3>
+              <p className="text-xs text-[#4b524c] leading-relaxed">
+                {deleteTarget.senderId === currentUser.uid &&
+                !deleteTarget.deletedForAll &&
+                !deleteTarget.pending
+                  ? 'Choisissez de le masquer uniquement de votre côté ou de l’effacer pour tous les membres de la discussion.'
+                  : 'Ce message sera supprimé uniquement de votre côté. Les autres membres pourront toujours le voir.'}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              {deleteTarget.senderId === currentUser.uid &&
+                !deleteTarget.deletedForAll &&
+                !deleteTarget.pending && (
+                  <button
+                    type="button"
+                    disabled={deletingMsg}
+                    onClick={handleConfirmDeleteForEveryone}
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    Supprimer pour tous
+                  </button>
+                )}
+
+              <button
+                type="button"
+                disabled={deletingMsg}
+                onClick={handleConfirmDeleteForMe}
+                className="w-full min-h-[44px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-800 text-sm font-semibold cursor-pointer disabled:opacity-60"
+              >
+                Supprimer pour moi
+              </button>
+
+              <button
+                type="button"
+                disabled={deletingMsg}
+                onClick={() => setDeleteTarget(null)}
+                className="w-full min-h-[42px] px-4 rounded-xl bg-[#f5f7f5] hover:bg-[#e8ece8] text-[#141414] text-sm font-semibold cursor-pointer"
+              >
+                Annuler
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {activeCall && (

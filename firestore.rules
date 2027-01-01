@@ -225,7 +225,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'conversationId', 'senderId', 'senderName', 'msgType',
           'text', 'attachmentName', 'attachmentMime', 'attachmentSize',
-          'attachmentUrl', 'mediaData', 'readBy', 'createdAt'
+          'attachmentUrl', 'mediaData', 'readBy', 'deletedFor', 'deletedForAll', 'createdAt'
         ])
         && isValidId(data.conversationId)
         && isValidId(data.senderId)
@@ -239,6 +239,8 @@ service cloud.firestore {
         && isValidChatMediaData(data.mediaData)
         && data.readBy is list && data.readBy.size() >= 1 && data.readBy.size() <= 50
         && data.readBy[0] is string
+        && (!('deletedFor' in data) || (data.deletedFor is list && data.deletedFor.size() <= 50))
+        && (!('deletedForAll' in data) || (data.deletedForAll is bool))
         && data.createdAt is timestamp;
     }
 
@@ -569,7 +571,36 @@ service cloud.firestore {
           && incoming().conversationId == existing().conversationId
           && incoming().senderId == existing().senderId
           && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['readBy']);
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['readBy'])
+            || (
+              incoming().diff(existing()).affectedKeys().hasOnly(['deletedFor'])
+              && request.auth.uid in incoming().deletedFor
+              && (
+                (!('deletedFor' in existing()) && incoming().deletedFor.size() == 1)
+                || (
+                  'deletedFor' in existing()
+                  && incoming().deletedFor.hasAll(existing().deletedFor)
+                  && incoming().deletedFor.size() <= existing().deletedFor.size() + 1
+                )
+              )
+            )
+            || (
+              existing().senderId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'msgType', 'text', 'attachmentName', 'attachmentMime',
+                'attachmentSize', 'attachmentUrl', 'mediaData', 'deletedForAll'
+              ])
+              && incoming().deletedForAll == true
+              && incoming().msgType == 'texte'
+              && incoming().text == ''
+              && incoming().attachmentName == ''
+              && incoming().attachmentMime == ''
+              && incoming().attachmentSize == 0
+              && incoming().attachmentUrl == ''
+              && incoming().mediaData == ''
+            )
+          );
         allow delete: if isValidId(conversationId) && isValidId(messageId) && isAdmin();
       }
     }

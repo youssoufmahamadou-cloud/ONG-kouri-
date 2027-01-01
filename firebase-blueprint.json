@@ -106,6 +106,8 @@
         "attachmentUrl": { "type": "string", "maxLength": 400 },
         "mediaData": { "type": "string", "maxLength": 700000 },
         "readBy": { "type": "array" },
+        "deletedFor": { "type": "array", "maxItems": 50 },
+        "deletedForAll": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [

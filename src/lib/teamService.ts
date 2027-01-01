@@ -851,6 +851,10 @@ export function subscribeMessages(
           attachmentUrl: String(data.attachmentUrl || ''),
           mediaData: String(data.mediaData || ''),
           readBy: Array.isArray(data.readBy) ? (data.readBy as string[]) : [],
+          deletedFor: Array.isArray(data.deletedFor)
+            ? (data.deletedFor as string[])
+            : [],
+          deletedForAll: Boolean(data.deletedForAll),
           createdAtMs: dt ? dt.getTime() : Date.now(),
           createdAtTime: tsToTimeText(data.createdAt),
         };
@@ -1016,5 +1020,61 @@ export async function markMessageAsRead(
     );
   } catch {
     // Silencieux si hors ligne
+  }
+}
+
+export function removeQueuedMessage(
+  conversationId: string,
+  messageId: string
+): void {
+  const next = loadChatOutbox().filter(
+    (m) => !(m.conversationId === conversationId && m.id === messageId)
+  );
+  saveChatOutbox(next);
+}
+
+export async function deleteMessageForMe(
+  conversationId: string,
+  messageId: string,
+  uid: string
+): Promise<void> {
+  const path = `conversations/${conversationId}/messages/${messageId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      deletedFor: arrayUnion(uid),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMessageForEveryone(
+  conversationId: string,
+  messageId: string,
+  isLatestMessage: boolean
+): Promise<void> {
+  const path = `conversations/${conversationId}/messages/${messageId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, path), {
+      msgType: 'texte',
+      text: '',
+      attachmentName: '',
+      attachmentMime: '',
+      attachmentSize: 0,
+      attachmentUrl: '',
+      mediaData: '',
+      deletedForAll: true,
+    });
+    if (isLatestMessage) {
+      batch.update(doc(db, 'conversations', conversationId), {
+        lastMessageText: 'Message supprimé',
+        lastMessageType: 'texte',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
