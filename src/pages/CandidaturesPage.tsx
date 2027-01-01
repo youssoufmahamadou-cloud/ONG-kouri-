@@ -8,6 +8,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
+import { MediaViewerModal, ViewerMediaItem } from '../components/MediaViewerModal';
 import { useSiteContent } from '../context/SiteContentContext';
 import {
   CandidatureFileSlot,
@@ -48,6 +49,7 @@ export function CandidaturesPage() {
   const [offers, setOffers] = useState<OffreEmploi[]>([]);
   const [loadingOffers, setLoadingOffers] = useState(true);
   const [fromCache, setFromCache] = useState(false);
+  const [viewerItem, setViewerItem] = useState<ViewerMediaItem | null>(null);
 
   // Offre sélectionnée pour préremplir le formulaire
   const [selectedOffer, setSelectedOffer] = useState<OffreEmploi | null>(null);
@@ -495,11 +497,24 @@ export function CandidaturesPage() {
                   className="p-5 sm:p-6 rounded-2xl border border-[#dde2dd] bg-white space-y-3"
                 >
                   {offer.imageData && (
-                    <img
-                      src={offer.imageData}
-                      alt={offer.title}
-                      className="w-full max-h-72 object-cover rounded-xl border border-[#dde2dd] bg-[#f5f7f5]"
-                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setViewerItem({
+                          url: offer.imageData || '',
+                          title: offer.title,
+                          kind: 'image',
+                        })
+                      }
+                      aria-label={`Agrandir l’image : ${offer.title}`}
+                      className="block w-full cursor-pointer group"
+                    >
+                      <img
+                        src={offer.imageData}
+                        alt={offer.title}
+                        className="w-full max-h-72 object-cover rounded-xl border border-[#dde2dd] bg-[#f5f7f5] transition group-hover:opacity-90"
+                      />
+                    </button>
                   )}
                   <p className="text-xs text-[#4b524c] flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-semibold text-[#257a1b]">
@@ -1127,6 +1142,14 @@ export function CandidaturesPage() {
             </div>
           )}
         </section>
+      )}
+
+      {viewerItem && (
+        <MediaViewerModal
+          items={[viewerItem]}
+          initialIndex={0}
+          onClose={() => setViewerItem(null)}
+        />
       )}
     </div>
   );

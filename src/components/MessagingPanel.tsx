@@ -5,19 +5,27 @@ import {
   Check,
   CheckCheck,
   Clock,
+  ExternalLink,
+  Eye,
+  FileText,
   Image as ImageIcon,
+  Link2,
   Maximize2,
   Mic,
   Minimize2,
   Paperclip,
+  Play,
   Plus,
   Send,
   Square,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { MediaViewerModal, ViewerMediaItem } from './MediaViewerModal';
 import { useNotifications } from '../context/NotificationContext';
+import { detectPreviewMediaKind } from '../lib/mediaViewer';
 import {
   blobToDataUrl,
   compressImageToDataUrl,
@@ -77,14 +85,20 @@ export function MessagingPanel({ currentUser }: Props) {
   const [groupTitle, setGroupTitle] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
-  // Partage de fichier (méta + lien optionnel)
+  // Partage de fichier ou de lien
   const [showFileBox, setShowFileBox] = useState(false);
+  const [shareMode, setShareMode] = useState<'fichier' | 'lien'>('fichier');
   const [fileMeta, setFileMeta] = useState<{
     name: string;
     size: number;
     mime: string;
   } | null>(null);
   const [fileLink, setFileLink] = useState('');
+  const [linkLabel, setLinkLabel] = useState('');
+  const [viewerState, setViewerState] = useState<{
+    items: ViewerMediaItem[];
+    initialIndex: number;
+  } | null>(null);
 
   // Enregistrement vocal (≤ 2 min)
   const [recording, setRecording] = useState(false);
@@ -282,9 +296,48 @@ export function MessagingPanel({ currentUser }: Props) {
 
   const handleSendFile = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activeConvId || !fileMeta) return;
-    if (!isValidOptionalUrl(fileLink)) {
-      setErrorMsg('Le lien du document doit commencer par https:// ou http://');
+    if (!activeConvId || sending) return;
+    setErrorMsg('');
+
+    if (shareMode === 'fichier') {
+      if (!fileMeta) {
+        setErrorMsg('Choisissez un fichier avant d’envoyer.');
+        return;
+      }
+      setSending(true);
+      try {
+        const res = await sendChatMessage({
+          conversationId: activeConvId,
+          senderId: currentUser.uid,
+          senderName: currentUser.displayName,
+          msgType: 'fichier',
+          text: text.trim(),
+          attachmentName: fileMeta.name,
+          attachmentMime: fileMeta.mime || 'application/octet-stream',
+          attachmentSize: fileMeta.size,
+          attachmentUrl: '',
+        });
+        setFileMeta(null);
+        setText('');
+        setShowFileBox(false);
+        if (res.queued) {
+          setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
+        }
+      } catch {
+        setErrorMsg('Impossible de partager ce fichier.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
+    const trimmedUrl = fileLink.trim();
+    if (!trimmedUrl) {
+      setErrorMsg('Collez un lien avant d’envoyer.');
+      return;
+    }
+    if (!isValidOptionalUrl(trimmedUrl)) {
+      setErrorMsg('Le lien doit commencer par https:// ou http://');
       return;
     }
     setSending(true);
@@ -295,20 +348,20 @@ export function MessagingPanel({ currentUser }: Props) {
         senderName: currentUser.displayName,
         msgType: 'fichier',
         text: text.trim(),
-        attachmentName: fileMeta.name,
-        attachmentMime: fileMeta.mime,
-        attachmentSize: fileMeta.size,
-        attachmentUrl: fileLink.trim(),
+        attachmentName: linkLabel.trim() || 'Lien partagé',
+        attachmentMime: 'text/uri-list',
+        attachmentSize: 0,
+        attachmentUrl: trimmedUrl,
       });
-      setFileMeta(null);
       setFileLink('');
+      setLinkLabel('');
       setText('');
       setShowFileBox(false);
       if (res.queued) {
         setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
       }
     } catch {
-      setErrorMsg('Impossible de partager ce fichier.');
+      setErrorMsg('Impossible de partager ce lien.');
     } finally {
       setSending(false);
     }
@@ -674,11 +727,30 @@ export function MessagingPanel({ currentUser }: Props) {
                           )}
 
                           {m.msgType === 'photo' && m.mediaData && (
-                            <img
-                              src={m.mediaData}
-                              alt={m.attachmentName || 'Photo partagée'}
-                              className="rounded-xl max-h-60 object-cover bg-white"
-                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setViewerState({
+                                  items: [
+                                    {
+                                      url: m.mediaData,
+                                      title: m.attachmentName || 'Photo partagée',
+                                      kind: 'image',
+                                      downloadName: m.attachmentName || 'photo-ong-kouri.jpg',
+                                    },
+                                  ],
+                                  initialIndex: 0,
+                                })
+                              }
+                              className="block w-full text-left cursor-pointer group focus:outline-none"
+                              aria-label="Agrandir la photo"
+                            >
+                              <img
+                                src={m.mediaData}
+                                alt={m.attachmentName || 'Photo partagée'}
+                                className="rounded-xl max-h-60 w-auto object-cover bg-white transition group-hover:opacity-90"
+                              />
+                            </button>
                           )}
 
                           {m.msgType === 'vocal' && m.mediaData && (
@@ -689,30 +761,127 @@ export function MessagingPanel({ currentUser }: Props) {
                             />
                           )}
 
-                          {m.msgType === 'fichier' && (
-                            <div
-                              className={`p-2.5 rounded-xl text-xs ${
-                                isMine ? 'bg-white/15' : 'bg-[#f5f7f5]'
-                              }`}
-                            >
-                              <p className="font-semibold break-all">
-                                {m.attachmentName}
-                              </p>
-                              <p className="opacity-80">
-                                {formatFileSize(m.attachmentSize)}
-                              </p>
-                              {m.attachmentUrl && (
-                                <a
-                                  href={m.attachmentUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="underline font-semibold inline-block mt-1"
-                                >
-                                  Ouvrir le lien
-                                </a>
-                              )}
-                            </div>
-                          )}
+                          {m.msgType === 'fichier' && (() => {
+                            const urlKind = m.attachmentUrl
+                              ? detectPreviewMediaKind(m.attachmentUrl, m.attachmentMime)
+                              : 'other';
+                            const isViewable = Boolean(m.attachmentUrl) && urlKind !== 'other';
+                            return (
+                              <div
+                                className={`p-2.5 rounded-xl text-xs space-y-2 ${
+                                  isMine ? 'bg-white/15' : 'bg-[#f5f7f5]'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  {m.attachmentUrl ? (
+                                    urlKind === 'video-file' ||
+                                    urlKind === 'youtube' ||
+                                    urlKind === 'vimeo' ? (
+                                      <Play className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    ) : urlKind === 'image' ? (
+                                      <ImageIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    ) : (
+                                      <Link2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    )
+                                  ) : (
+                                    <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <p className="font-semibold break-all">
+                                    {m.attachmentName}
+                                  </p>
+                                </div>
+
+                                {m.attachmentUrl && urlKind === 'image' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setViewerState({
+                                        items: [
+                                          {
+                                            url: m.attachmentUrl,
+                                            title: m.attachmentName || 'Image partagée',
+                                            kind: 'image',
+                                          },
+                                        ],
+                                        initialIndex: 0,
+                                      })
+                                    }
+                                    className="block w-full cursor-pointer"
+                                  >
+                                    <img
+                                      src={m.attachmentUrl}
+                                      alt={m.attachmentName || 'Image partagée'}
+                                      referrerPolicy="no-referrer"
+                                      className="rounded-lg max-h-48 w-full object-cover bg-white"
+                                    />
+                                  </button>
+                                )}
+
+                                {m.attachmentUrl && urlKind === 'video-file' && (
+                                  <video
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    src={m.attachmentUrl}
+                                    className="rounded-lg max-h-48 w-full bg-black"
+                                  />
+                                )}
+
+                                {m.attachmentSize > 0 && (
+                                  <p className="opacity-80 pl-6">
+                                    {formatFileSize(m.attachmentSize)}
+                                  </p>
+                                )}
+
+                                {m.attachmentUrl && (
+                                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                    {isViewable && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setViewerState({
+                                            items: [
+                                              {
+                                                url: m.attachmentUrl,
+                                                title: m.attachmentName || 'Média partagé',
+                                                kind: urlKind,
+                                              },
+                                            ],
+                                            initialIndex: 0,
+                                          })
+                                        }
+                                        className={`inline-flex items-center gap-1.5 min-h-[32px] px-2.5 rounded-lg font-semibold cursor-pointer ${
+                                          isMine
+                                            ? 'bg-white text-[#1a5c12]'
+                                            : 'bg-[#257a1b] text-white'
+                                        }`}
+                                      >
+                                        {urlKind === 'image' ? (
+                                          <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                        ) : (
+                                          <Play className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                        )}
+                                        <span>
+                                          {urlKind === 'video-file'
+                                            ? 'Plein écran'
+                                            : 'Visualiser ici'}
+                                        </span>
+                                      </button>
+                                    )}
+                                    <a
+                                      href={m.attachmentUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 underline font-semibold opacity-90"
+                                    >
+                                      <span>{isViewable ? 'Ouvrir' : 'Ouvrir le lien'}</span>
+                                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                    </a>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           {m.text && (
                             <p className="leading-relaxed whitespace-pre-line break-words">
@@ -752,49 +921,148 @@ export function MessagingPanel({ currentUser }: Props) {
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Zone d'ajout fichier (optionnelle) */}
+              {/* Zone de partage : deux boutons clairs (Fichier / Lien) */}
               {showFileBox && (
                 <form
                   onSubmit={handleSendFile}
-                  className="p-3 border-t border-[#dde2dd] bg-[#eef7ec] space-y-2"
+                  className="p-3.5 border-t border-[#dde2dd] bg-[#f5f8f4] space-y-3"
                 >
-                  <div className="flex items-center justify-between text-xs font-semibold text-[#141414]">
-                    <span>Partager un fichier (max 5 Mo)</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#141414]">
+                      Ajouter une pièce jointe
+                    </span>
                     <button
                       type="button"
                       onClick={() => setShowFileBox(false)}
-                      className="cursor-pointer"
+                      aria-label="Fermer"
+                      className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded-lg hover:bg-black/5 text-[#4b524c] cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <input
-                    type="file"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      if (f.size > 5 * 1024 * 1024) {
-                        setErrorMsg('Le fichier dépasse 5 Mo.');
-                        return;
-                      }
-                      setFileMeta({ name: f.name, size: f.size, mime: f.type });
-                    }}
-                    className="text-xs block w-full"
-                  />
-                  <input
-                    type="url"
-                    value={fileLink}
-                    onChange={(e) => setFileLink(e.target.value)}
-                    placeholder="Lien Drive/cloud vers le fichier (facultatif)"
-                    className="w-full min-h-[38px] px-3 rounded-lg border border-[#c7cec7] bg-white text-xs"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!fileMeta || sending}
-                    className="min-h-[36px] px-4 rounded-lg bg-[#257a1b] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                  >
-                    Envoyer les infos du fichier
-                  </button>
+
+                  {/* Deux boutons de choix : Fichier | Lien */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShareMode('fichier');
+                        setErrorMsg('');
+                      }}
+                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
+                        shareMode === 'fichier'
+                          ? 'bg-[#257a1b] border-[#257a1b] text-white'
+                          : 'bg-white border-[#dde2dd] text-[#141414] hover:bg-[#eef7ec]'
+                      }`}
+                    >
+                      <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Fichier</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShareMode('lien');
+                        setErrorMsg('');
+                      }}
+                      className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
+                        shareMode === 'lien'
+                          ? 'bg-[#257a1b] border-[#257a1b] text-white'
+                          : 'bg-white border-[#dde2dd] text-[#141414] hover:bg-[#eef7ec]'
+                      }`}
+                    >
+                      <Link2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>Lien</span>
+                    </button>
+                  </div>
+
+                  {shareMode === 'fichier' ? (
+                    <div className="space-y-2.5">
+                      {fileMeta ? (
+                        <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white border border-[#cde5c8]">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-[#eef7ec] text-[#257a1b] flex items-center justify-center shrink-0">
+                              <FileText className="w-4 h-4" aria-hidden="true" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#141414] truncate">
+                                {fileMeta.name}
+                              </p>
+                              <p className="text-[11px] text-[#4b524c]">
+                                {formatFileSize(fileMeta.size)}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setFileMeta(null)}
+                            aria-label="Retirer le fichier"
+                            className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded-lg hover:bg-[#f5f7f5] text-[#4b524c] cursor-pointer shrink-0"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="flex items-center justify-center gap-2 w-full min-h-[48px] px-4 rounded-xl border border-dashed border-[#9fbf9b] bg-white hover:bg-[#eef7ec] text-xs font-semibold text-[#1a5c12] cursor-pointer transition">
+                          <Upload className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>Choisir un fichier (max 5 Mo)</span>
+                          <input
+                            type="file"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!f) return;
+                              if (f.size > 5 * 1024 * 1024) {
+                                setErrorMsg('Le fichier dépasse 5 Mo.');
+                                return;
+                              }
+                              setErrorMsg('');
+                              setFileMeta({
+                                name: f.name,
+                                size: f.size,
+                                mime: f.type,
+                              });
+                            }}
+                            className="sr-only"
+                          />
+                        </label>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={!fileMeta || sending}
+                        className="w-full min-h-[40px] px-4 rounded-xl bg-[#257a1b] hover:bg-[#1a5c12] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                      >
+                        Envoyer le fichier
+                      </button>
+                      <p className="text-[11px] text-[#4b524c] leading-snug">
+                        Partage les informations du fichier. Pour que vos collègues puissent l’ouvrir directement, utilisez l’onglet <strong>Lien</strong> (ex. Google Drive).
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <input
+                        type="text"
+                        value={linkLabel}
+                        onChange={(e) => setLinkLabel(e.target.value)}
+                        maxLength={120}
+                        placeholder="Nom du document (facultatif)"
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-[#c7cec7] focus:border-[#257a1b] bg-white text-xs"
+                      />
+                      <input
+                        type="url"
+                        value={fileLink}
+                        onChange={(e) => setFileLink(e.target.value)}
+                        placeholder="Coller le lien (image, vidéo YouTube/Drive, site…)"
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-[#c7cec7] focus:border-[#257a1b] bg-white text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!fileLink.trim() || sending}
+                        className="w-full min-h-[40px] px-4 rounded-xl bg-[#257a1b] hover:bg-[#1a5c12] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                      >
+                        Envoyer le lien
+                      </button>
+                    </div>
+                  )}
                 </form>
               )}
 
@@ -819,8 +1087,14 @@ export function MessagingPanel({ currentUser }: Props) {
                 <button
                   type="button"
                   onClick={() => setShowFileBox((v) => !v)}
-                  title="Partager un fichier"
-                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border border-[#dde2dd] text-[#141414] hover:bg-[#f5f7f5] cursor-pointer shrink-0"
+                  title="Partager un fichier ou un lien"
+                  aria-label="Partager un fichier ou un lien"
+                  aria-expanded={showFileBox}
+                  className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl border cursor-pointer shrink-0 transition ${
+                    showFileBox
+                      ? 'bg-[#eef7ec] border-[#cfe4cb] text-[#257a1b]'
+                      : 'border-[#dde2dd] text-[#141414] hover:bg-[#f5f7f5]'
+                  }`}
                 >
                   <Paperclip className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -1003,6 +1277,14 @@ export function MessagingPanel({ currentUser }: Props) {
             </button>
           </form>
         </div>
+      )}
+
+      {viewerState && (
+        <MediaViewerModal
+          items={viewerState.items}
+          initialIndex={viewerState.initialIndex}
+          onClose={() => setViewerState(null)}
+        />
       )}
     </div>
   );

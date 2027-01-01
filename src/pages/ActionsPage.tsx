@@ -10,6 +10,7 @@ import {
   Wheat,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { MediaViewerModal, ViewerMediaItem } from '../components/MediaViewerModal';
 import { useNotifications } from '../context/NotificationContext';
 import { useSiteContent } from '../context/SiteContentContext';
 import { fetchPublishedContenus } from '../lib/firestoreService';
@@ -32,6 +33,10 @@ export function ActionsPage() {
   const [items, setItems] = useState<ContenuPublic[]>([]);
   const [loading, setLoading] = useState(true);
   const [fromCache, setFromCache] = useState(false);
+  const [viewerState, setViewerState] = useState<{
+    items: ViewerMediaItem[];
+    initialIndex: number;
+  } | null>(null);
 
   const handleToggleAlerts = () => {
     if (notifEnabled) {
@@ -206,43 +211,103 @@ export function ActionsPage() {
                     className="rounded-2xl border border-[#dde2dd] bg-white overflow-hidden"
                   >
                     {photosList.length === 1 && (
-                      <img
-                        src={photosList[0]}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-52 object-cover bg-[#f5f7f5]"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setViewerState({
+                            items: [{ url: photosList[0], title: item.title, kind: 'image' }],
+                            initialIndex: 0,
+                          })
+                        }
+                        aria-label={`Agrandir la photo : ${item.title}`}
+                        className="block w-full cursor-pointer group"
+                      >
+                        <img
+                          src={photosList[0]}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-52 object-cover bg-[#f5f7f5] transition group-hover:opacity-90"
+                        />
+                      </button>
                     )}
                     {photosList.length === 2 && (
                       <div className="grid grid-cols-2 gap-1 bg-[#dde2dd]">
                         {photosList.map((src, i) => (
-                          <img
+                          <button
                             key={i}
-                            src={src}
-                            alt={`${item.title} — photo ${i + 1}`}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-44 object-cover bg-[#f5f7f5]"
-                          />
+                            type="button"
+                            onClick={() =>
+                              setViewerState({
+                                items: photosList.map((url, idx) => ({
+                                  url,
+                                  title: `${item.title} — photo ${idx + 1}`,
+                                  kind: 'image' as const,
+                                })),
+                                initialIndex: i,
+                              })
+                            }
+                            aria-label={`Agrandir photo ${i + 1} : ${item.title}`}
+                            className="block w-full cursor-pointer group"
+                          >
+                            <img
+                              src={src}
+                              alt={`${item.title} — photo ${i + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-44 object-cover bg-[#f5f7f5] transition group-hover:opacity-90"
+                            />
+                          </button>
                         ))}
                       </div>
                     )}
                     {photosList.length >= 3 && (
                       <div className="space-y-1 bg-[#dde2dd]">
-                        <img
-                          src={photosList[0]}
-                          alt={`${item.title} — photo 1`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-48 object-cover bg-[#f5f7f5]"
-                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setViewerState({
+                              items: photosList.map((url, idx) => ({
+                                url,
+                                title: `${item.title} — photo ${idx + 1}`,
+                                kind: 'image' as const,
+                              })),
+                              initialIndex: 0,
+                            })
+                          }
+                          aria-label={`Agrandir photo 1 : ${item.title}`}
+                          className="block w-full cursor-pointer group"
+                        >
+                          <img
+                            src={photosList[0]}
+                            alt={`${item.title} — photo 1`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-48 object-cover bg-[#f5f7f5] transition group-hover:opacity-90"
+                          />
+                        </button>
                         <div className="grid grid-cols-2 gap-1">
                           {photosList.slice(1, 3).map((src, i) => (
-                            <img
+                            <button
                               key={i}
-                              src={src}
-                              alt={`${item.title} — photo ${i + 2}`}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-32 object-cover bg-[#f5f7f5]"
-                            />
+                              type="button"
+                              onClick={() =>
+                                setViewerState({
+                                  items: photosList.map((url, idx) => ({
+                                    url,
+                                    title: `${item.title} — photo ${idx + 1}`,
+                                    kind: 'image' as const,
+                                  })),
+                                  initialIndex: i + 1,
+                                })
+                              }
+                              aria-label={`Agrandir photo ${i + 2} : ${item.title}`}
+                              className="block w-full cursor-pointer group"
+                            >
+                              <img
+                                src={src}
+                                alt={`${item.title} — photo ${i + 2}`}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-32 object-cover bg-[#f5f7f5] transition group-hover:opacity-90"
+                              />
+                            </button>
                           ))}
                         </div>
                       </div>
@@ -292,12 +357,29 @@ export function ActionsPage() {
                     className="rounded-2xl border border-[#dde2dd] overflow-hidden bg-white"
                   >
                     {imgSrc ? (
-                      <img
-                        src={imgSrc}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-48 object-cover bg-[#f5f7f5]"
-                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const galleryItems: ViewerMediaItem[] = photos.flatMap((p) => {
+                            const url = p.imageData || p.imageUrl || '';
+                            return url ? [{ url, title: p.title, kind: 'image' as const }] : [];
+                          });
+                          const clickedIdx = galleryItems.findIndex((g) => g.url === imgSrc);
+                          setViewerState({
+                            items: galleryItems,
+                            initialIndex: Math.max(0, clickedIdx),
+                          });
+                        }}
+                        aria-label={`Agrandir la photo : ${item.title}`}
+                        className="block w-full cursor-pointer group"
+                      >
+                        <img
+                          src={imgSrc}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-48 object-cover bg-[#f5f7f5] transition group-hover:opacity-90"
+                        />
+                      </button>
                     ) : (
                       <div className="w-full h-48 bg-[#f5f7f5] flex items-center justify-center text-[#4b524c]">
                         <Camera className="w-8 h-8" aria-hidden="true" />
@@ -340,12 +422,24 @@ export function ActionsPage() {
                 return (
                   <article key={item.id} className="p-5 flex flex-col sm:flex-row gap-4">
                     {imgSrc && (
-                      <img
-                        src={imgSrc}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full sm:w-44 h-44 sm:h-32 rounded-xl object-cover bg-[#f5f7f5] border border-[#dde2dd] shrink-0"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setViewerState({
+                            items: [{ url: imgSrc, title: item.title, kind: 'image' }],
+                            initialIndex: 0,
+                          })
+                        }
+                        aria-label={`Agrandir l’image : ${item.title}`}
+                        className="block w-full sm:w-44 shrink-0 cursor-pointer group"
+                      >
+                        <img
+                          src={imgSrc}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full sm:w-44 h-44 sm:h-32 rounded-xl object-cover bg-[#f5f7f5] border border-[#dde2dd] transition group-hover:opacity-90"
+                        />
+                      </button>
                     )}
                     <div className="min-w-0">
                       <p className="text-xs text-[#4b524c]">
@@ -365,6 +459,14 @@ export function ActionsPage() {
             </div>
           )}
         </section>
+      )}
+
+      {viewerState && (
+        <MediaViewerModal
+          items={viewerState.items}
+          initialIndex={viewerState.initialIndex}
+          onClose={() => setViewerState(null)}
+        />
       )}
     </div>
   );
