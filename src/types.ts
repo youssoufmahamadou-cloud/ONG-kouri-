@@ -60,6 +60,7 @@ export interface ConversationDoc {
   kind: 'privee' | 'groupe';
   title: string;
   participantIds: string[];
+  groupAdminIds: string[];
   createdBy: string;
   lastMessageText: string;
   lastMessageType: MessageKind | 'aucun';

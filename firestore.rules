@@ -197,7 +197,7 @@ service cloud.firestore {
           'lastMessageAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'kind', 'title', 'participantIds', 'createdBy',
+          'kind', 'title', 'participantIds', 'groupAdminIds', 'createdBy',
           'lastMessageText', 'lastMessageType', 'lastMessageSenderId',
           'lastMessageAt', 'createdAt', 'updatedAt'
         ])
@@ -207,6 +207,7 @@ service cloud.firestore {
         && data.participantIds.size() >= 2
         && data.participantIds.size() <= 50
         && data.participantIds[0] is string
+        && (!('groupAdminIds' in data) || (data.groupAdminIds is list && data.groupAdminIds.size() <= 50 && (data.groupAdminIds.size() == 0 || data.groupAdminIds[0] is string)))
         && isValidId(data.createdBy)
         && data.lastMessageText is string && data.lastMessageText.size() <= 240
         && data.lastMessageType in ['texte', 'photo', 'fichier', 'vocal', 'aucun']
@@ -531,6 +532,9 @@ service cloud.firestore {
         && isValidatedMember()
         && incoming().createdBy == request.auth.uid
         && request.auth.uid in incoming().participantIds
+        && (!('groupAdminIds' in incoming())
+          || (incoming().kind == 'privee' && incoming().groupAdminIds.size() == 0)
+          || (incoming().kind == 'groupe' && incoming().groupAdminIds.size() == 1 && incoming().groupAdminIds[0] == request.auth.uid))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(conversationId)
@@ -539,10 +543,25 @@ service cloud.firestore {
         && (request.auth.uid in existing().participantIds)
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
+        && incoming().kind == existing().kind
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt'])
-          || ((existing().createdBy == request.auth.uid || isAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'participantIds', 'updatedAt']))
+          || (
+            existing().kind == 'groupe'
+            && existing().createdBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'participantIds', 'groupAdminIds', 'updatedAt'])
+            && existing().createdBy in incoming().participantIds
+            && (!('groupAdminIds' in incoming()) || (existing().createdBy in incoming().groupAdminIds && incoming().participantIds.hasAll(incoming().groupAdminIds)))
+          )
+          || (
+            existing().kind == 'groupe'
+            && ('groupAdminIds' in existing())
+            && (request.auth.uid in existing().groupAdminIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'participantIds', 'updatedAt'])
+            && existing().createdBy in incoming().participantIds
+            && incoming().participantIds.hasAll(existing().groupAdminIds)
+          )
         );
       allow delete: if isValidId(conversationId) && isAdmin();
 

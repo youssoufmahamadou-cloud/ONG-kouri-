@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { CallModal } from './CallModal';
+import { GroupInfoModal } from './GroupInfoModal';
 import { MediaViewerModal, ViewerMediaItem } from './MediaViewerModal';
 import { useNotifications } from '../context/NotificationContext';
 import { CallMode, createCallRoomUrl, isCallRoomUrl } from '../lib/calls';
@@ -123,6 +124,7 @@ export function MessagingPanel({ currentUser }: Props) {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedMsgIds, setSelectedMsgIds] = useState<string[]>([]);
   const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
+  const [showGroupInfo, setShowGroupInfo] = useState(false);
 
   // Enregistrement vocal (≤ 2 min)
   const [recording, setRecording] = useState(false);
@@ -196,6 +198,7 @@ export function MessagingPanel({ currentUser }: Props) {
     setSelectionMode(false);
     setSelectedMsgIds([]);
     setShowBulkDeleteModal(false);
+    setShowGroupInfo(false);
   }, [activeConvId]);
 
   useEffect(() => {
@@ -926,17 +929,54 @@ export function MessagingPanel({ currentUser }: Props) {
                       <ArrowLeft className="w-5 h-5" />
                     </button>
                     <div className="min-w-0">
-                      <h3 className="font-display text-sm sm:text-base font-bold text-[#141414] truncate">
-                        {getConversationTitle(activeConv)}
-                      </h3>
-                      <p className="text-xs text-[#4b524c] truncate">
-                        {activeConv.kind === 'groupe'
-                          ? `${activeConv.participantIds.length} participants`
-                          : 'Discussion privée'}
-                      </p>
+                      {activeConv.kind === 'groupe' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowGroupInfo(true);
+                            fetchValidatedDirectory()
+                              .then(setDirectory)
+                              .catch(() => {});
+                          }}
+                          title="Voir et gérer les membres du groupe"
+                          className="text-left min-w-0 max-w-full cursor-pointer group"
+                        >
+                          <h3 className="font-display text-sm sm:text-base font-bold text-[#141414] group-hover:text-[#257a1b] truncate transition">
+                            {getConversationTitle(activeConv)}
+                          </h3>
+                          <p className="text-xs text-[#4b524c] truncate underline-offset-2 group-hover:underline">
+                            {activeConv.participantIds.length} participants • Infos
+                          </p>
+                        </button>
+                      ) : (
+                        <>
+                          <h3 className="font-display text-sm sm:text-base font-bold text-[#141414] truncate">
+                            {getConversationTitle(activeConv)}
+                          </h3>
+                          <p className="text-xs text-[#4b524c] truncate">
+                            Discussion privée
+                          </p>
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {activeConv.kind === 'groupe' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowGroupInfo(true);
+                          fetchValidatedDirectory()
+                            .then(setDirectory)
+                            .catch(() => {});
+                        }}
+                        title="Membres et admins du groupe"
+                        aria-label="Membres et admins du groupe"
+                        className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] rounded-lg border border-[#dde2dd] bg-white hover:bg-[#eef7ec] hover:border-[#cfe4cb] text-[#257a1b] cursor-pointer shrink-0"
+                      >
+                        <Users className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    )}
                     {displayedMessages.length > 0 && (
                       <button
                         type="button"
@@ -1889,6 +1929,16 @@ export function MessagingPanel({ currentUser }: Props) {
             </div>
           </div>
         </div>
+      )}
+
+      {showGroupInfo && activeConv && activeConv.kind === 'groupe' && (
+        <GroupInfoModal
+          conversation={activeConv}
+          currentUserId={currentUser.uid}
+          currentUserProfile={currentUser}
+          directory={directory}
+          onClose={() => setShowGroupInfo(false)}
+        />
       )}
 
       {activeCall && (

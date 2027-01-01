@@ -69,6 +69,7 @@
         "kind": { "type": "string", "enum": ["privee", "groupe"] },
         "title": { "type": "string", "maxLength": 120 },
         "participantIds": { "type": "array" },
+        "groupAdminIds": { "type": "array", "maxItems": 50 },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "lastMessageText": { "type": "string", "maxLength": 240 },
         "lastMessageType": { "type": "string", "enum": ["texte", "photo", "fichier", "vocal", "aucun"] },

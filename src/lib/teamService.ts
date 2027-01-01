@@ -771,6 +771,11 @@ export function subscribeConversations(
           participantIds: Array.isArray(data.participantIds)
             ? (data.participantIds as string[])
             : [],
+          groupAdminIds: Array.isArray(data.groupAdminIds)
+            ? (data.groupAdminIds as string[])
+            : data.createdBy
+              ? [String(data.createdBy)]
+              : [],
           createdBy: String(data.createdBy || ''),
           lastMessageText: String(data.lastMessageText || ''),
           lastMessageType:
@@ -807,6 +812,7 @@ export async function createConversation(input: {
       kind: input.kind,
       title: input.title.trim().slice(0, 120),
       participantIds: uniqueIds.slice(0, 50),
+      groupAdminIds: input.kind === 'groupe' ? [input.createdBy] : [],
       createdBy: input.createdBy,
       lastMessageText: '',
       lastMessageType: 'aucun',
@@ -818,6 +824,114 @@ export async function createConversation(input: {
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function addGroupMembers(
+  conversationId: string,
+  currentParticipantIds: string[],
+  memberIdsToAdd: string[]
+): Promise<void> {
+  const path = `conversations/${conversationId}`;
+  const nextIds = Array.from(
+    new Set([...currentParticipantIds, ...memberIdsToAdd])
+  ).slice(0, 50);
+  try {
+    await updateDoc(doc(db, path), {
+      participantIds: nextIds,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeGroupMember(
+  conversationId: string,
+  currentParticipantIds: string[],
+  currentGroupAdminIds: string[],
+  memberIdToRemove: string,
+  creatorId: string,
+  isCreator: boolean
+): Promise<void> {
+  if (memberIdToRemove === creatorId) return;
+  const path = `conversations/${conversationId}`;
+  const nextParticipants = currentParticipantIds.filter(
+    (id) => id !== memberIdToRemove
+  );
+  if (nextParticipants.length < 2) {
+    throw new Error('Un groupe doit garder au moins 2 participants.');
+  }
+  try {
+    if (isCreator) {
+      const nextAdmins = Array.from(
+        new Set([
+          creatorId,
+          ...currentGroupAdminIds.filter((id) => id !== memberIdToRemove),
+        ])
+      ).slice(0, 50);
+      await updateDoc(doc(db, path), {
+        participantIds: nextParticipants,
+        groupAdminIds: nextAdmins,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, path), {
+        participantIds: nextParticipants,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function setGroupMemberAdmin(
+  conversationId: string,
+  currentGroupAdminIds: string[],
+  memberId: string,
+  makeAdmin: boolean,
+  creatorId: string
+): Promise<void> {
+  if (memberId === creatorId) return;
+  const path = `conversations/${conversationId}`;
+  const nextAdmins = makeAdmin
+    ? Array.from(new Set([creatorId, ...currentGroupAdminIds, memberId])).slice(
+        0,
+        50
+      )
+    : Array.from(
+        new Set([
+          creatorId,
+          ...currentGroupAdminIds.filter((id) => id !== memberId),
+        ])
+      ).slice(0, 50);
+  try {
+    await updateDoc(doc(db, path), {
+      groupAdminIds: nextAdmins,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function renameGroup(
+  conversationId: string,
+  nextTitle: string
+): Promise<void> {
+  const cleanTitle = nextTitle.trim().slice(0, 120);
+  if (cleanTitle.length < 2) {
+    throw new Error('Le nom du groupe doit contenir au moins 2 caractères.');
+  }
+  const path = `conversations/${conversationId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      title: cleanTitle,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
