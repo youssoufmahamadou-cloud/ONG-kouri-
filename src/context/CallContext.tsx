@@ -80,28 +80,148 @@ async function fetchIceServers(): Promise<RTCIceServer[]> {
 
 const RING_TIMEOUT_MS = 45000;
 const FRESH_INCOMING_MS = 65000;
+const MAX_ICE_RESTARTS = 3;
+const ICE_RESTART_DELAY_MS = 1600;
+const AUDIO_MAX_BITRATE = 24_000;
+const VIDEO_MAX_BITRATE = 350_000;
+const VIDEO_MAX_FRAMERATE = 20;
+
+function tuneSdpForLowBandwidth(sdp?: string): string {
+  if (!sdp) return '';
+  const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+  const lines = sdp.split(/\r?\n/);
+  let opusPayload: string | null = null;
+  let opusRtpmapIdx = -1;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = lines[i].match(/^a=rtpmap:(\d+)\s+opus\/48000/i);
+    if (m) {
+      opusPayload = m[1];
+      opusRtpmapIdx = i;
+      break;
+    }
+  }
+  if (!opusPayload) return sdp;
+
+  const targetParams: Record<string, string> = {
+    useinbandfec: '1',
+    usedtx: '1',
+    maxaveragebitrate: String(AUDIO_MAX_BITRATE),
+    stereo: '0',
+    cbr: '0',
+  };
+
+  const fmtpPrefix = `a=fmtp:${opusPayload} `;
+  const fmtpIdx = lines.findIndex((line) => line.startsWith(fmtpPrefix));
+  if (fmtpIdx !== -1) {
+    const rawParams = lines[fmtpIdx].slice(fmtpPrefix.length).trim();
+    const map = new Map<string, string>();
+    rawParams.split(';').forEach((part) => {
+      const trimmed = part.trim();
+      if (!trimmed) return;
+      const eq = trimmed.indexOf('=');
+      if (eq > 0) {
+        map.set(trimmed.slice(0, eq).trim().toLowerCase(), trimmed.slice(eq + 1).trim());
+      } else {
+        map.set(trimmed.toLowerCase(), '');
+      }
+    });
+    Object.entries(targetParams).forEach(([k, v]) => map.set(k, v));
+    const merged = Array.from(map.entries())
+      .map(([k, v]) => (v === '' ? k : `${k}=${v}`))
+      .join(';');
+    lines[fmtpIdx] = `${fmtpPrefix}${merged}`;
+  } else if (opusRtpmapIdx !== -1) {
+    const merged = Object.entries(targetParams)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(';');
+    lines.splice(opusRtpmapIdx + 1, 0, `${fmtpPrefix}${merged}`);
+  }
+
+  return lines.join(eol);
+}
+
+async function setLocalDescriptionWithTuning(
+  pc: RTCPeerConnection,
+  desc: RTCSessionDescriptionInit
+): Promise<RTCSessionDescriptionInit> {
+  const tunedSdp = tuneSdpForLowBandwidth(desc.sdp);
+  if (tunedSdp && tunedSdp !== desc.sdp) {
+    try {
+      const tunedDesc: RTCSessionDescriptionInit = { type: desc.type, sdp: tunedSdp };
+      await pc.setLocalDescription(tunedDesc);
+      return tunedDesc;
+    } catch {
+      // Repli automatique vers le SDP standard si le navigateur refuse un paramètre
+    }
+  }
+  await pc.setLocalDescription(desc);
+  return desc;
+}
+
+function applySenderBitrateLimits(pc: RTCPeerConnection) {
+  pc.getSenders().forEach((sender) => {
+    const kind = sender.track?.kind;
+    if (kind !== 'audio' && kind !== 'video') return;
+    try {
+      const params = sender.getParameters();
+      const encodings =
+        params.encodings && params.encodings.length > 0 ? params.encodings : [{}];
+      if (kind === 'audio') {
+        encodings[0].maxBitrate = AUDIO_MAX_BITRATE;
+      } else {
+        encodings[0].maxBitrate = VIDEO_MAX_BITRATE;
+        encodings[0].maxFramerate = VIDEO_MAX_FRAMERATE;
+      }
+      params.encodings = encodings;
+      void sender.setParameters(params).catch(() => {});
+    } catch {
+      // Navigateur ne supportant pas setParameters
+    }
+  });
+}
+
+function applyTrackContentHints(stream: MediaStream) {
+  stream.getAudioTracks().forEach((track) => {
+    try {
+      track.contentHint = 'speech';
+    } catch {
+      // Ignorer
+    }
+  });
+  stream.getVideoTracks().forEach((track) => {
+    try {
+      track.contentHint = 'motion';
+    } catch {
+      // Ignorer
+    }
+  });
+}
 
 async function acquireCleanStream(
   mode: CallMode,
   facingMode: 'user' | 'environment' = 'user'
 ): Promise<MediaStream> {
-  return navigator.mediaDevices.getUserMedia({
+  const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       echoCancellation: true,
       noiseSuppression: true,
       autoGainControl: true,
       channelCount: 1,
+      sampleRate: 16000,
     },
     video:
       mode === 'video'
         ? {
             facingMode,
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            frameRate: { ideal: 24, max: 30 },
+            width: { ideal: 480, max: 640 },
+            height: { ideal: 360, max: 480 },
+            frameRate: { ideal: 18, max: 24 },
           }
         : false,
   });
+  applyTrackContentHints(stream);
+  return stream;
 }
 
 export function CallProvider({ children }: { children: ReactNode }) {
@@ -121,6 +241,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remotePeers, setRemotePeers] = useState<RemotePeerMedia[]>([]);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const [audioOnlyFallback, setAudioOnlyFallback] = useState(false);
 
   const activeCallRef = useRef<ActiveCallDoc | null>(null);
   const phaseRef = useRef<CallPhase>('idle');
@@ -128,6 +250,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const iceRetryCountRef = useRef<Map<string, number>>(new Map());
+  const reconnectTimersRef = useRef<Map<string, number>>(new Map());
+  const audioOnlyFallbackRef = useRef(false);
   const handledSessionsRef = useRef<Set<string>>(new Set());
   const ringTimeoutRef = useRef<number | null>(null);
   const endCloseTimerRef = useRef<number | null>(null);
@@ -168,6 +293,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
       sigUnsubRef.current = null;
     }
 
+    reconnectTimersRef.current.forEach((timerId) => {
+      window.clearTimeout(timerId);
+    });
+    reconnectTimersRef.current.clear();
+    iceRetryCountRef.current.clear();
+
     peersRef.current.forEach((pc) => {
       try {
         pc.close();
@@ -184,10 +315,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
       localStreamRef.current.getTracks().forEach((tr) => tr.stop());
       localStreamRef.current = null;
     }
+    audioOnlyFallbackRef.current = false;
     setLocalStream(null);
     setMicMuted(false);
     setCameraOff(false);
     setRingMuted(false);
+    setIsReconnecting(false);
+    setAudioOnlyFallback(false);
     setElapsedSeconds(0);
     setErrorMsg('');
   }, [stopCallTimers]);
@@ -254,6 +388,106 @@ export function CallProvider({ children }: { children: ReactNode }) {
     setRemotePeers(arr);
   }, []);
 
+  const clearPeerReconnect = useCallback((remoteUid: string) => {
+    const existingTimer = reconnectTimersRef.current.get(remoteUid);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      reconnectTimersRef.current.delete(remoteUid);
+    }
+    iceRetryCountRef.current.delete(remoteUid);
+    let anyReconnecting = false;
+    peersRef.current.forEach((peerPc) => {
+      if (
+        peerPc.connectionState === 'disconnected' ||
+        peerPc.connectionState === 'failed'
+      ) {
+        anyReconnecting = true;
+      }
+    });
+    if (!anyReconnecting && reconnectTimersRef.current.size === 0) {
+      setIsReconnecting(false);
+    }
+  }, []);
+
+  const scheduleIceRestart = useCallback(
+    (
+      call: ActiveCallDoc,
+      remoteUid: string,
+      pc: RTCPeerConnection,
+      immediate = false
+    ) => {
+      if (phaseRef.current === 'idle' || phaseRef.current === 'ending') return;
+      if (pc.connectionState === 'closed' || pc.connectionState === 'connected') {
+        return;
+      }
+
+      setIsReconnecting(true);
+      setStatusLabel('Reconnexion…');
+
+      const prevTimer = reconnectTimersRef.current.get(remoteUid);
+      if (prevTimer !== undefined) {
+        window.clearTimeout(prevTimer);
+      }
+
+      const delayMs = immediate
+        ? 200
+        : pc.connectionState === 'failed'
+          ? 450
+          : ICE_RESTART_DELAY_MS;
+
+      const timerId = window.setTimeout(async () => {
+        reconnectTimersRef.current.delete(remoteUid);
+        if (phaseRef.current === 'idle' || phaseRef.current === 'ending') return;
+        if (peersRef.current.get(remoteUid) !== pc) return;
+        if (pc.connectionState === 'connected' || pc.connectionState === 'closed') {
+          clearPeerReconnect(remoteUid);
+          return;
+        }
+
+        const attempts = iceRetryCountRef.current.get(remoteUid) || 0;
+        if (attempts >= MAX_ICE_RESTARTS) {
+          if (call.kind === 'privee' && phaseRef.current === 'connected') {
+            resetCallSoon('Connexion perdue', 1600);
+          } else {
+            setIsReconnecting(false);
+            setStatusLabel('');
+          }
+          return;
+        }
+
+        iceRetryCountRef.current.set(remoteUid, attempts + 1);
+        try {
+          if (typeof pc.restartIce === 'function') {
+            pc.restartIce();
+          }
+          if (myUid > remoteUid && pc.signalingState === 'stable') {
+            const rawOffer = await pc.createOffer({
+              iceRestart: true,
+              offerToReceiveAudio: true,
+              offerToReceiveVideo:
+                call.mode === 'video' && !audioOnlyFallbackRef.current,
+            });
+            const localOffer = await setLocalDescriptionWithTuning(pc, rawOffer);
+            applySenderBitrateLimits(pc);
+            await sendCallSignal({
+              conversationId: call.conversationId,
+              callSessionId: call.callSessionId,
+              fromUid: myUid,
+              toUid: remoteUid,
+              signalType: 'offer',
+              payload: localOffer,
+            });
+          }
+        } catch {
+          // Nouvelle tentative gérée au prochain changement d'état ou retour réseau
+        }
+      }, delayMs);
+
+      reconnectTimersRef.current.set(remoteUid, timerId);
+    },
+    [clearPeerReconnect, myUid, resetCallSoon]
+  );
+
   const ensurePeerConnection = useCallback(
     (call: ActiveCallDoc, remoteUid: string): RTCPeerConnection => {
       const existing = peersRef.current.get(remoteUid);
@@ -268,6 +502,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         localStreamRef.current.getTracks().forEach((track) => {
           pc.addTrack(track, localStreamRef.current!);
         });
+        applySenderBitrateLimits(pc);
       }
 
       pc.onicecandidate = (ev) => {
@@ -303,15 +538,20 @@ export function CallProvider({ children }: { children: ReactNode }) {
       };
 
       pc.onconnectionstatechange = () => {
+        const latestCall = activeCallRef.current || call;
         if (pc.connectionState === 'connected') {
+          clearPeerReconnect(remoteUid);
           phaseRef.current = 'connected';
           setPhase('connected');
           setStatusLabel('');
         } else if (
-          pc.connectionState === 'failed' ||
-          pc.connectionState === 'closed'
+          pc.connectionState === 'disconnected' ||
+          pc.connectionState === 'failed'
         ) {
-          if (call.kind === 'privee' && phaseRef.current === 'connected') {
+          scheduleIceRestart(latestCall, remoteUid, pc);
+        } else if (pc.connectionState === 'closed') {
+          clearPeerReconnect(remoteUid);
+          if (latestCall.kind === 'privee' && phaseRef.current === 'connected') {
             resetCallSoon('Appel terminé', 1200);
           }
         }
@@ -319,8 +559,26 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
       return pc;
     },
-    [myUid, resetCallSoon, syncRemotePeersState]
+    [clearPeerReconnect, myUid, resetCallSoon, scheduleIceRestart, syncRemotePeersState]
   );
+
+  // Relance immédiate si la connexion Internet du téléphone revient
+  useEffect(() => {
+    if (phase !== 'connected' && phase !== 'connecting') return;
+    const handleOnline = () => {
+      const call = activeCallRef.current;
+      if (!call) return;
+      peersRef.current.forEach((pc, remoteUid) => {
+        if (pc.connectionState !== 'connected' && pc.connectionState !== 'closed') {
+          scheduleIceRestart(call, remoteUid, pc, true);
+        }
+      });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [phase, scheduleIceRestart]);
 
   const flushPendingIce = useCallback(
     async (remoteUid: string, pc: RTCPeerConnection) => {
@@ -349,19 +607,26 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
       if (signal.signalType === 'offer') {
         try {
+          if (pc.signalingState === 'have-local-offer') {
+            if (myUid > signal.fromUid) {
+              return;
+            }
+            await pc.setLocalDescription({ type: 'rollback' });
+          }
           await pc.setRemoteDescription(
             new RTCSessionDescription(parsed as RTCSessionDescriptionInit)
           );
           await flushPendingIce(signal.fromUid, pc);
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
+          const rawAnswer = await pc.createAnswer();
+          const localAnswer = await setLocalDescriptionWithTuning(pc, rawAnswer);
+          applySenderBitrateLimits(pc);
           await sendCallSignal({
             conversationId: call.conversationId,
             callSessionId: call.callSessionId,
             fromUid: myUid,
             toUid: signal.fromUid,
             signalType: 'answer',
-            payload: answer,
+            payload: localAnswer,
           });
         } catch {
           setErrorMsg('Connexion audio instable. Réessayez.');
@@ -372,6 +637,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
             await pc.setRemoteDescription(
               new RTCSessionDescription(parsed as RTCSessionDescriptionInit)
             );
+            applySenderBitrateLimits(pc);
             await flushPendingIce(signal.fromUid, pc);
           }
         } catch {
@@ -405,18 +671,20 @@ export function CallProvider({ children }: { children: ReactNode }) {
         const pc = ensurePeerConnection(call, remoteUid);
         if (!shouldOffer) continue;
         try {
-          const offer = await pc.createOffer({
+          const rawOffer = await pc.createOffer({
             offerToReceiveAudio: true,
-            offerToReceiveVideo: call.mode === 'video',
+            offerToReceiveVideo:
+              call.mode === 'video' && !audioOnlyFallbackRef.current,
           });
-          await pc.setLocalDescription(offer);
+          const localOffer = await setLocalDescriptionWithTuning(pc, rawOffer);
+          applySenderBitrateLimits(pc);
           await sendCallSignal({
             conversationId: call.conversationId,
             callSessionId: call.callSessionId,
             fromUid: myUid,
             toUid: remoteUid,
             signalType: 'offer',
-            payload: offer,
+            payload: localOffer,
           });
         } catch {
           setErrorMsg('Impossible d’établir la connexion avec le contact.');
@@ -709,17 +977,25 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const handleSwitchCamera = useCallback(async () => {
     const stream = localStreamRef.current;
-    if (!stream || activeCallRef.current?.mode !== 'video') return;
+    if (
+      !stream ||
+      activeCallRef.current?.mode !== 'video' ||
+      audioOnlyFallbackRef.current
+    ) {
+      return;
+    }
     const nextFacing = facingMode === 'user' ? 'environment' : 'user';
     try {
       const nextVideoStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: nextFacing,
-          width: { ideal: 640 },
-          height: { ideal: 480 },
+          width: { ideal: 480, max: 640 },
+          height: { ideal: 360, max: 480 },
+          frameRate: { ideal: 18, max: 24 },
         },
         audio: false,
       });
+      applyTrackContentHints(nextVideoStream);
       const nextTrack = nextVideoStream.getVideoTracks()[0];
       if (!nextTrack) return;
 
@@ -734,7 +1010,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
       peersRef.current.forEach((pc) => {
         const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
         if (sender) {
-          void sender.replaceTrack(nextTrack);
+          void sender
+            .replaceTrack(nextTrack)
+            .then(() => applySenderBitrateLimits(pc))
+            .catch(() => {});
         }
       });
       setFacingMode(nextFacing);
@@ -743,6 +1022,33 @@ export function CallProvider({ children }: { children: ReactNode }) {
       // Caméra unique (ordinateur)
     }
   }, [cameraOff, facingMode]);
+
+  const handleSwitchToAudioOnly = useCallback(async () => {
+    if (audioOnlyFallbackRef.current) return;
+    audioOnlyFallbackRef.current = true;
+    setAudioOnlyFallback(true);
+    setCameraOff(true);
+
+    const stream = localStreamRef.current;
+    if (stream) {
+      stream.getVideoTracks().forEach((track) => {
+        track.enabled = false;
+        track.stop();
+        stream.removeTrack(track);
+      });
+      setLocalStream(new MediaStream(stream.getTracks()));
+    }
+
+    const replacements: Promise<void>[] = [];
+    peersRef.current.forEach((pc) => {
+      pc.getSenders().forEach((sender) => {
+        if (sender.track?.kind === 'video') {
+          replacements.push(sender.replaceTrack(null).catch(() => {}));
+        }
+      });
+    });
+    await Promise.all(replacements);
+  }, []);
 
   const handleToggleSoftVolume = useCallback(() => {
     setSoftVolume((v) => !v);
@@ -778,13 +1084,16 @@ export function CallProvider({ children }: { children: ReactNode }) {
           errorMsg={errorMsg}
           localStream={localStream}
           remotePeers={remotePeers}
-          canSwitchCamera={activeCall.mode === 'video'}
+          canSwitchCamera={activeCall.mode === 'video' && !audioOnlyFallback}
+          isReconnecting={isReconnecting}
+          audioOnlyFallback={audioOnlyFallback}
           onAccept={() => void handleAccept()}
           onDecline={() => void handleDecline()}
           onHangUp={() => void handleHangUp()}
           onToggleMic={handleToggleMic}
           onToggleCamera={handleToggleCamera}
           onSwitchCamera={() => void handleSwitchCamera()}
+          onSwitchToAudioOnly={() => void handleSwitchToAudioOnly()}
           onToggleSoftVolume={handleToggleSoftVolume}
           onToggleRingMuted={handleToggleRingMuted}
         />

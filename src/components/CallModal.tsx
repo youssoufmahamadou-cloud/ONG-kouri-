@@ -32,12 +32,15 @@ interface CallModalProps {
   localStream: MediaStream | null;
   remotePeers: RemotePeerMedia[];
   canSwitchCamera: boolean;
+  isReconnecting: boolean;
+  audioOnlyFallback: boolean;
   onAccept: () => void;
   onDecline: () => void;
   onHangUp: () => void;
   onToggleMic: () => void;
   onToggleCamera: () => void;
   onSwitchCamera: () => void;
+  onSwitchToAudioOnly: () => void;
   onToggleSoftVolume: () => void;
   onToggleRingMuted: () => void;
 }
@@ -97,12 +100,15 @@ export function CallModal({
   localStream,
   remotePeers,
   canSwitchCamera,
+  isReconnecting,
+  audioOnlyFallback,
   onAccept,
   onDecline,
   onHangUp,
   onToggleMic,
   onToggleCamera,
   onSwitchCamera,
+  onSwitchToAudioOnly,
   onToggleSoftVolume,
   onToggleRingMuted,
 }: CallModalProps) {
@@ -115,7 +121,7 @@ export function CallModal({
         ? call.callerName
         : call.conversationTitle || call.callerName;
   const initials = getInitials(displayName);
-  const isVideo = call.mode === 'video';
+  const isVideo = call.mode === 'video' && !audioOnlyFallback;
   const hasRemoteVideo =
     isVideo &&
     remotePeers.some((p) =>
@@ -144,7 +150,9 @@ export function CallModal({
 
   const subtitle =
     phase === 'connected'
-      ? formatCallTimer(elapsedSeconds)
+      ? isReconnecting
+        ? `Reconnexion… • ${formatCallTimer(elapsedSeconds)}`
+        : formatCallTimer(elapsedSeconds)
       : statusLabel ||
         (phase === 'incoming'
           ? isVideo
@@ -212,7 +220,7 @@ export function CallModal({
           )}
         </div>
 
-        {phase === 'incoming' && (
+        {phase === 'incoming' ? (
           <button
             type="button"
             onClick={onToggleRingMuted}
@@ -226,12 +234,29 @@ export function CallModal({
               <BellRing className="w-4 h-4 text-white" aria-hidden="true" />
             )}
           </button>
+        ) : (
+          isVideo &&
+          phase !== 'ending' && (
+            <button
+              type="button"
+              onClick={onSwitchToAudioOnly}
+              aria-label="Passer en audio seul"
+              className={`px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition cursor-pointer shrink-0 backdrop-blur-sm ${
+                isReconnecting
+                  ? 'bg-amber-400/25 border border-amber-300/45 text-amber-50 hover:bg-amber-400/35'
+                  : 'bg-white/15 hover:bg-white/25 text-white border border-white/15'
+              }`}
+            >
+              <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isReconnecting ? 'Passer en audio seul' : 'Audio seul'}</span>
+            </button>
+          )
         )}
       </header>
 
       {/* Aperçu caméra locale discret (mode vidéo) */}
       {isVideo && localStream && !cameraOff && phase !== 'incoming' && (
-        <div className="absolute top-16 right-4 z-20 w-24 h-32 sm:w-28 sm:h-40 rounded-2xl overflow-hidden border border-white/25 shadow-lg bg-black">
+        <div className="absolute top-20 right-4 z-20 w-24 h-32 sm:w-28 sm:h-40 rounded-2xl overflow-hidden border border-white/25 shadow-lg bg-black">
           <video
             ref={localVideoRef}
             autoPlay
@@ -262,8 +287,14 @@ export function CallModal({
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-white leading-tight max-w-sm truncate">
             {displayName}
           </h2>
-          <p className="mt-2 text-sm sm:text-base text-white/80 tabular-nums">
-            {subtitle}
+          <p className="mt-2 text-sm sm:text-base text-white/80 tabular-nums flex items-center justify-center gap-2">
+            {isReconnecting && phase === 'connected' && (
+              <span
+                className="w-2 h-2 rounded-full bg-amber-300 animate-pulse"
+                aria-hidden="true"
+              />
+            )}
+            <span>{subtitle}</span>
           </p>
 
           {phase === 'incoming' && call.kind === 'groupe' && (
