@@ -45,13 +45,38 @@ const CallContext = createContext<CallContextValue>({
   startCall: async () => ({ ok: false }),
 });
 
-const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-  ],
-};
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
+let cachedIceServers: RTCIceServer[] | null = null;
+let cachedIceExpiresAt = 0;
+
+async function fetchIceServers(): Promise<RTCIceServer[]> {
+  if (cachedIceServers && Date.now() < cachedIceExpiresAt) {
+    return cachedIceServers;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3500);
+    const res = await fetch('/api/turn-credentials', {
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    if (!res.ok) return DEFAULT_ICE_SERVERS;
+    const data = (await res.json()) as { iceServers?: unknown };
+    if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+      cachedIceServers = data.iceServers as RTCIceServer[];
+      cachedIceExpiresAt = Date.now() + 10 * 60 * 1000;
+      return cachedIceServers;
+    }
+  } catch {
+    // Repli automatique sur STUN si hors ligne ou relais non configuré
+  }
+  return DEFAULT_ICE_SERVERS;
+}
 
 const RING_TIMEOUT_MS = 45000;
 const FRESH_INCOMING_MS = 65000;
@@ -109,6 +134,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const callTimerRef = useRef<number | null>(null);
   const docUnsubRef = useRef<(() => void) | null>(null);
   const sigUnsubRef = useRef<(() => void) | null>(null);
+  const rtcIceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
 
   useEffect(() => {
     activeCallRef.current = activeCall;
@@ -233,7 +259,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
       const existing = peersRef.current.get(remoteUid);
       if (existing) return existing;
 
-      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const pc = new RTCPeerConnection({
+        iceServers: rtcIceServersRef.current,
+      });
       peersRef.current.set(remoteUid, pc);
 
       if (localStreamRef.current) {
@@ -521,7 +549,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const stream = await acquireCleanStream(input.mode, 'user');
+        const [stream, iceServers] = await Promise.all([
+          acquireCleanStream(input.mode, 'user'),
+          fetchIceServers(),
+        ]);
+        rtcIceServersRef.current = iceServers;
         localStreamRef.current = stream;
         setLocalStream(stream);
         setFacingMode('user');
@@ -590,7 +622,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
     setErrorMsg('');
 
     try {
-      const stream = await acquireCleanStream(call.mode, 'user');
+      const [stream, iceServers] = await Promise.all([
+        acquireCleanStream(call.mode, 'user'),
+        fetchIceServers(),
+      ]);
+      rtcIceServersRef.current = iceServers;
       localStreamRef.current = stream;
       setLocalStream(stream);
       setFacingMode('user');

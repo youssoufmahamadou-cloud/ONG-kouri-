@@ -133,6 +133,48 @@ app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+const SAFE_METERED_APP_RE = /^[a-zA-Z0-9-]+$/;
+const DEFAULT_STUN_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
+app.get('/api/turn-credentials', async (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  const appName = (process.env.METERED_APP_NAME || '')
+    .trim()
+    .replace(/\.metered\.live$/i, '');
+  const apiKey = (process.env.METERED_API_KEY || '').trim();
+
+  if (!appName || !apiKey || !SAFE_METERED_APP_RE.test(appName)) {
+    res.status(200).json({ iceServers: DEFAULT_STUN_SERVERS, relay: false });
+    return;
+  }
+
+  try {
+    const endpoint = `https://${appName}.metered.live/api/v1/turn/credentials?apiKey=${encodeURIComponent(
+      apiKey
+    )}`;
+    const upstream = await fetch(endpoint, { method: 'GET' });
+    if (!upstream.ok) {
+      res.status(200).json({ iceServers: DEFAULT_STUN_SERVERS, relay: false });
+      return;
+    }
+    const data = await upstream.json();
+    if (!Array.isArray(data) || data.length === 0) {
+      res.status(200).json({ iceServers: DEFAULT_STUN_SERVERS, relay: false });
+      return;
+    }
+    res.status(200).json({
+      iceServers: [...DEFAULT_STUN_SERVERS, ...data],
+      relay: true,
+    });
+  } catch {
+    res.status(200).json({ iceServers: DEFAULT_STUN_SERVERS, relay: false });
+  }
+});
+
 app.post('/api/send-candidature', (req: Request, res: Response) => {
   const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
   if (!checkRateLimit(clientIp)) {
