@@ -126,6 +126,53 @@
         "createdAt"
       ]
     },
+    "Appel": {
+      "title": "Appel",
+      "description": "État temps réel d'un appel vocal ou vidéo direct (style WhatsApp) pour une conversation.",
+      "type": "object",
+      "properties": {
+        "callSessionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "conversationTitle": { "type": "string", "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["privee", "groupe"] },
+        "mode": { "type": "string", "enum": ["audio", "video"] },
+        "callerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "callerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "participantIds": { "type": "array", "maxItems": 50 },
+        "activeParticipantIds": { "type": "array", "maxItems": 50 },
+        "status": { "type": "string", "enum": ["sonnerie", "en_cours", "termine", "refuse", "manque"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "callSessionId",
+        "conversationId",
+        "conversationTitle",
+        "kind",
+        "mode",
+        "callerId",
+        "callerName",
+        "participantIds",
+        "activeParticipantIds",
+        "status",
+        "startedAt",
+        "updatedAt"
+      ]
+    },
+    "SignalAppel": {
+      "title": "SignalAppel",
+      "description": "Signal WebRTC temporaire (offre, réponse ou candidat ICE) échangé pendant un appel.",
+      "type": "object",
+      "properties": {
+        "callSessionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "signalType": { "type": "string", "enum": ["offer", "answer", "ice"] },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 18000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callSessionId", "fromUid", "toUid", "signalType", "payload", "createdAt"]
+    },
     "ContenuPublic": {
       "title": "ContenuPublic",
       "description": "Réalisations, photos de la galerie et actualités publiées sur l'espace public.",
@@ -388,6 +435,14 @@
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/Message" },
       "description": "Messages échangés au sein d'une conversation d'équipe."
+    },
+    "/appels/{conversationId}": {
+      "schema": { "$ref": "#/entities/Appel" },
+      "description": "Appel vocal ou vidéo en cours pour une conversation (signalisation temps réel)."
+    },
+    "/appels/{conversationId}/signaux/{signalId}": {
+      "schema": { "$ref": "#/entities/SignalAppel" },
+      "description": "Signaux WebRTC éphémères (offre, réponse, ICE) liés à un appel."
     },
     "/contenus_publics/{contentId}": {
       "schema": { "$ref": "#/entities/ContenuPublic" },

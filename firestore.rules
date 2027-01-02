@@ -245,6 +245,46 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAppel(data) {
+      return data.keys().hasAll([
+          'callSessionId', 'conversationId', 'conversationTitle',
+          'kind', 'mode', 'callerId', 'callerName',
+          'participantIds', 'activeParticipantIds', 'status',
+          'startedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'callSessionId', 'conversationId', 'conversationTitle',
+          'kind', 'mode', 'callerId', 'callerName',
+          'participantIds', 'activeParticipantIds', 'status',
+          'startedAt', 'updatedAt'
+        ])
+        && isValidId(data.callSessionId)
+        && data.callSessionId.size() <= 64
+        && isValidId(data.conversationId)
+        && data.conversationTitle is string && data.conversationTitle.size() <= 120
+        && data.kind in ['privee', 'groupe']
+        && data.mode in ['audio', 'video']
+        && isValidId(data.callerId)
+        && data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 100
+        && data.participantIds is list && data.participantIds.size() >= 2 && data.participantIds.size() <= 50 && data.participantIds[0] is string
+        && data.activeParticipantIds is list && data.activeParticipantIds.size() <= 50 && (data.activeParticipantIds.size() == 0 || data.activeParticipantIds[0] is string)
+        && data.status in ['sonnerie', 'en_cours', 'termine', 'refuse', 'manque']
+        && data.startedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSignalAppel(data) {
+      return data.keys().hasAll(['callSessionId', 'fromUid', 'toUid', 'signalType', 'payload', 'createdAt'])
+        && data.keys().hasOnly(['callSessionId', 'fromUid', 'toUid', 'signalType', 'payload', 'createdAt'])
+        && isValidId(data.callSessionId)
+        && data.callSessionId.size() <= 64
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && data.signalType in ['offer', 'answer', 'ice']
+        && data.payload is string && data.payload.size() >= 1 && data.payload.size() <= 18000
+        && data.createdAt is timestamp;
+    }
+
     function isValidContenuPublic(data) {
       return data.keys().hasAll(['category', 'title', 'summary', 'domain', 'published', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['category', 'title', 'summary', 'body', 'domain', 'dateLabel', 'imageUrl', 'imageData', 'galleryImages', 'location', 'published', 'createdAt', 'updatedAt'])
@@ -621,6 +661,69 @@ service cloud.firestore {
             )
           );
         allow delete: if isValidId(conversationId) && isValidId(messageId) && isAdmin();
+      }
+    }
+
+    // --- /appels/{conversationId} (signalisation directe WebRTC style WhatsApp) ---
+    match /appels/{conversationId} {
+      allow get: if isValidId(conversationId)
+        && isValidatedMember()
+        && request.auth.uid in existing().participantIds;
+      allow list: if isValidatedMember()
+        && request.auth.uid in existing().participantIds;
+      allow create: if isValidId(conversationId)
+        && isValidAppel(incoming())
+        && isValidatedMember()
+        && incoming().conversationId == conversationId
+        && incoming().callerId == request.auth.uid
+        && request.auth.uid in incoming().participantIds
+        && incoming().status == 'sonnerie'
+        && incoming().startedAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/conversations/$(conversationId))
+        && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+      allow update: if isValidId(conversationId)
+        && isValidAppel(incoming())
+        && isValidatedMember()
+        && incoming().conversationId == conversationId
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/conversations/$(conversationId))
+        && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds
+        && (
+          (
+            incoming().callSessionId != existing().callSessionId
+            && incoming().callerId == request.auth.uid
+            && request.auth.uid in incoming().participantIds
+            && incoming().status == 'sonnerie'
+            && incoming().startedAt == request.time
+          )
+          || (
+            incoming().callSessionId == existing().callSessionId
+            && incoming().callerId == existing().callerId
+            && incoming().startedAt == existing().startedAt
+            && request.auth.uid in existing().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeParticipantIds', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(conversationId) && isAdmin();
+
+      match /signaux/{signalId} {
+        allow get, list: if isValidId(conversationId)
+          && isValidatedMember()
+          && exists(/databases/$(database)/documents/appels/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/appels/$(conversationId)).data.participantIds;
+        allow create: if isValidId(conversationId) && isValidId(signalId)
+          && isValidSignalAppel(incoming())
+          && isValidatedMember()
+          && incoming().fromUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/appels/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/appels/$(conversationId)).data.participantIds;
+        allow update: if false;
+        allow delete: if isValidId(conversationId) && isValidId(signalId)
+          && isValidatedMember()
+          && exists(/databases/$(database)/documents/appels/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/appels/$(conversationId)).data.participantIds;
       }
     }
 
