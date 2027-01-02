@@ -4,9 +4,11 @@ import {
   EyeOff,
   LogOut,
   MessageSquare,
+  Phone,
   RefreshCw,
   Shield,
   User,
+  Users,
 } from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
 import { AdminPanel } from '../components/AdminPanel';
@@ -112,11 +114,25 @@ export function TeamPage() {
           <div className="text-center space-y-2">
             <KouriLogo size="md" className="mx-auto" />
             <h1 className="font-display text-2xl font-extrabold text-[#141414]">
-              Espace équipe
+              Espace équipe · Messagerie
             </h1>
             <p className="text-sm text-[#4b524c] leading-relaxed">
-              Messagerie interne et appels réservés aux membres validés de l’ONG Kouri. Toutes les fonctions de gestion sont réservées exclusivement à l’administrateur.
+              Cet espace est dédié à la <strong>messagerie interne</strong> de l’ONG Kouri : discussions privées, groupes et appels entre membres validés.
             </p>
+            <div className="pt-2 grid grid-cols-3 gap-2 text-[11px] font-semibold text-[#1a5c12]">
+              <div className="py-2 px-1.5 rounded-xl bg-[#eef7ec] flex flex-col items-center gap-1">
+                <MessageSquare className="w-4 h-4" aria-hidden="true" />
+                <span>Messages</span>
+              </div>
+              <div className="py-2 px-1.5 rounded-xl bg-[#eef7ec] flex flex-col items-center gap-1">
+                <Users className="w-4 h-4" aria-hidden="true" />
+                <span>Groupes</span>
+              </div>
+              <div className="py-2 px-1.5 rounded-xl bg-[#eef7ec] flex flex-col items-center gap-1">
+                <Phone className="w-4 h-4" aria-hidden="true" />
+                <span>Appels</span>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#f5f7f5]">
@@ -396,11 +412,15 @@ export function TeamPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-[#dde2dd]">
         <div>
           <p className="text-xs font-semibold text-[#257a1b]">
-            Espace équipe · {profile ? ROLE_LABELS[profile.role] : 'Administrateur'}
+            Espace équipe · Messagerie ·{' '}
+            {profile ? ROLE_LABELS[profile.role] : 'Administrateur'}
           </p>
           <h1 className="mt-0.5 font-display text-2xl font-extrabold text-[#141414]">
             Bonjour {profile?.displayName || user.displayName || 'Membre'}
           </h1>
+          <p className="mt-0.5 text-xs text-[#4b524c]">
+            Discutez par messages, groupes ou appels avec les membres validés.
+          </p>
         </div>
         <button
           type="button"

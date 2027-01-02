@@ -466,7 +466,7 @@ export function AdminPanel({ currentUid }: Props) {
 
   const handleCopyInviteText = async (inv: InvitationMembre) => {
     const appUrl = window.location.origin;
-    const text = `Bonjour ${inv.fullName},\nVous êtes invité(e) à rejoindre l'espace équipe de l'ONG Kouri (${ROLE_LABELS[inv.role]}).\n1. Ouvrez l'application : ${appUrl}\n2. Cliquez sur « Espace équipe » puis « Se connecter avec Google » avec l'adresse ${inv.email}.\n3. Votre compte sera validé par l'administrateur.`;
+    const text = `Bonjour ${inv.fullName},\nVous êtes invité(e) à rejoindre la messagerie de l'équipe ONG Kouri (${ROLE_LABELS[inv.role]}).\n1. Ouvrez l'application : ${appUrl}\n2. Cliquez sur « Équipe · Messagerie » puis connectez-vous (e-mail ou Google) avec l'adresse ${inv.email}.\n3. Votre compte sera validé par l'administrateur.`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedInvId(inv.id);

@@ -12,6 +12,7 @@ import {
   FileText,
   Image as ImageIcon,
   Link2,
+  Loader2,
   Maximize2,
   Mic,
   Minimize2,
@@ -88,6 +89,7 @@ export function MessagingPanel({ currentUser }: Props) {
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
   const [queuedMessages, setQueuedMessages] = useState<ChatMessageDoc[]>([]);
   const [text, setText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -131,6 +133,7 @@ export function MessagingPanel({ currentUser }: Props) {
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesCacheRef = useRef<Map<string, ChatMessageDoc[]>>(new Map());
 
   useEffect(() => {
     fetchValidatedDirectory()
@@ -165,13 +168,26 @@ export function MessagingPanel({ currentUser }: Props) {
     if (!activeConvId) {
       setMessages([]);
       setQueuedMessages([]);
+      setLoadingMessages(false);
       return;
+    }
+    let cancelled = false;
+    const cached = messagesCacheRef.current.get(activeConvId);
+    if (cached) {
+      setMessages(cached);
+      setLoadingMessages(false);
+    } else {
+      setMessages([]);
+      setLoadingMessages(true);
     }
     setQueuedMessages(getQueuedMessagesForConversation(activeConvId));
     const unsub = subscribeMessages(
       activeConvId,
       (items) => {
+        messagesCacheRef.current.set(activeConvId, items);
+        if (cancelled) return;
         setMessages(items);
+        setLoadingMessages(false);
         items.forEach((m) => {
           if (
             m.senderId !== currentUser.uid &&
@@ -181,9 +197,16 @@ export function MessagingPanel({ currentUser }: Props) {
           }
         });
       },
-      (msg) => setErrorMsg(msg)
+      (msg) => {
+        if (cancelled) return;
+        setLoadingMessages(false);
+        setErrorMsg(msg);
+      }
     );
-    return unsub;
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [activeConvId, currentUser.uid]);
 
   useEffect(() => {
@@ -1016,7 +1039,15 @@ export function MessagingPanel({ currentUser }: Props) {
 
               {/* Fil des messages */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#fafafa]">
-                {displayedMessages.length === 0 ? (
+                {loadingMessages && displayedMessages.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 text-xs text-[#4b524c] py-10">
+                    <Loader2
+                      className="w-4 h-4 animate-spin text-[#257a1b]"
+                      aria-hidden="true"
+                    />
+                    <span>Chargement des messages…</span>
+                  </div>
+                ) : displayedMessages.length === 0 ? (
                   <p className="text-center text-xs text-[#4b524c] py-8">
                     Aucun message pour le moment. Écrivez le premier message !
                   </p>

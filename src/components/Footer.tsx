@@ -1,4 +1,4 @@
-import { ExternalLink, Lock, RefreshCw } from 'lucide-react';
+import { ExternalLink, MessageSquare, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { useSiteContent } from '../context/SiteContentContext';
 import { PublicRoute } from '../types';
@@ -116,9 +116,12 @@ export function Footer({ onNavigate }: Props) {
               onClick={() => onNavigate('equipe')}
               className="inline-flex items-center gap-1.5 text-[#141414] hover:text-[#257a1b] font-semibold cursor-pointer mt-1"
             >
-              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Espace équipe</span>
+              <MessageSquare className="w-3.5 h-3.5 text-[#257a1b]" aria-hidden="true" />
+              <span>Espace équipe · Messagerie</span>
             </button>
+            <p className="text-xs text-[#4b524c] leading-relaxed">
+              Messages, groupes et appels réservés aux membres validés.
+            </p>
           </div>
         </div>
       </div>
